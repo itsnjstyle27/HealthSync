@@ -17,7 +17,7 @@ const ragService = require('../src/services/ai/rag.service');
 const vectorService = require('../src/services/ai/vector.service');
 const groundingValidator = require('../src/services/ai/grounding.validator');
 
-const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/healthsync_test';
+const MONGO_URI = process.env.MONGO_URI_TEST || 'mongodb://localhost:27017/healthsync_test';
 
 describe('Steps 8 & 9 — Intent Routing & AI Orchestration Integration Tests', () => {
   let patient;
