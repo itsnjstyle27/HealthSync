@@ -7,7 +7,7 @@
 ![React](https://img.shields.io/badge/React-19-20232A?style=flat-square&logo=react&logoColor=61DAFB)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
 ![Socket.IO](https://img.shields.io/badge/Socket.IO-realtime-010101?style=flat-square&logo=socketdotio&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-182%20(Jest)-C21325?style=flat-square&logo=jest&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-200%2B%20(Jest)-C21325?style=flat-square&logo=jest&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
 HealthSync solves the problem of fragmented healthcare records by aggregating patient data across hospitals, diagnostic centers, and paper files into a single, unified digital health identity. Patients retain full ownership over their data, granting temporary, scoped access to doctors and insurers via QR codes and OTP verification.
@@ -99,7 +99,7 @@ HealthSync solves the problem of fragmented healthcare records by aggregating pa
 * **Real-time Client:** Socket.IO Client
 
 ### Testing
-* **Backend:** 182 Jest + Supertest tests across auth, OCR, follow-ups, insurance, consent and the AI pipeline
+* **Backend:** 200+ Jest + Supertest tests across auth, OCR, follow-ups, insurance, consent and the AI pipeline
 
 ---
 
