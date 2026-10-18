@@ -216,8 +216,17 @@ const getActiveMedicines = async (patientId, excludeRecordId = null) => {
  * Run the full safety check for a set of newly prescribed medicines.
  * Returns an array of alert objects ({ kind, severity, message, source }).
  * Never throws.
+ *
+ * `activeMedicineNames` replaces the patient's active list from the database.
+ * checkActiveRegimen() passes [] so the medicines are only checked against
+ * each other, not against themselves.
  */
-const checkPrescription = async (patientId, newMedicines, excludeRecordId = null) => {
+const checkPrescription = async (
+  patientId,
+  newMedicines,
+  excludeRecordId = null,
+  { activeMedicineNames } = {}
+) => {
   const alerts = [];
   const seen = new Set();
   const push = (alert) => {
@@ -235,7 +244,7 @@ const checkPrescription = async (patientId, newMedicines, excludeRecordId = null
 
     const [user, activeMeds] = await Promise.all([
       User.findById(patientId).select('allergies').lean(),
-      getActiveMedicines(patientId, excludeRecordId),
+      activeMedicineNames ?? getActiveMedicines(patientId, excludeRecordId),
     ]);
 
     // 1. Allergy check (critical)
@@ -265,7 +274,11 @@ const checkPrescription = async (patientId, newMedicines, excludeRecordId = null
       existingPlusNew.push(newMed);
     }
 
-    // Duplicate-therapy check: same medicine already active
+    // Duplicate-therapy check: same medicine already active, or listed more than once
+    const listedCount = new Map();
+    for (const m of newMedicines || []) {
+      if (m && m.name) listedCount.set(normalize(m.name), (listedCount.get(normalize(m.name)) || 0) + 1);
+    }
     for (const newMed of newNames) {
       if (activeMeds.some((m) => normalize(m) === normalize(newMed))) {
         push({
@@ -274,16 +287,26 @@ const checkPrescription = async (patientId, newMedicines, excludeRecordId = null
           message: `${newMed} is already on the patient's active medication list — check for duplicate therapy.`,
           source: 'HealthSync',
         });
+      } else if (listedCount.get(normalize(newMed)) > 1) {
+        push({
+          kind: 'info',
+          severity: 'info',
+          message: `${newMed} is listed more than once — check for duplicate therapy.`,
+          source: 'HealthSync',
+        });
       }
     }
 
-    // 3. openFDA label check (best-effort, capped to avoid slow requests)
+    // 3. openFDA label check (best-effort, capped to avoid slow requests).
+    // Same pairs as the local table: new vs active, and new vs new.
     const labelCache = {};
     const pairs = [];
+    const checkedSoFar = [...activeMeds];
     for (const newMed of newNames) {
-      for (const existing of activeMeds) {
+      for (const existing of checkedSoFar) {
         if (normalize(newMed) !== normalize(existing)) pairs.push([newMed, existing]);
       }
+      checkedSoFar.push(newMed);
     }
     for (const [a, b] of pairs.slice(0, 6)) {
       // Skip pairs the local table already flagged
@@ -305,4 +328,12 @@ const checkPrescription = async (patientId, newMedicines, excludeRecordId = null
   return alerts;
 };
 
-module.exports = { checkPrescription, getActiveMedicines };
+/**
+ * Safety check for the medicines a patient is already taking (Medication Cabinet).
+ * Each pair is checked once, and a medicine counts as duplicate therapy only
+ * when it appears in more than one active entry.
+ */
+const checkActiveRegimen = (patientId, activeMedicines) =>
+  checkPrescription(patientId, activeMedicines, null, { activeMedicineNames: [] });
+
+module.exports = { checkPrescription, checkActiveRegimen, getActiveMedicines };

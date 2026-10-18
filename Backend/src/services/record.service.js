@@ -444,7 +444,7 @@ const getMedicationCabinet = async (patientId) => {
   // Cross-reference active medicines for drug-drug interactions & allergies
   let activeAlerts = [];
   if (allActiveMedicines.length > 0) {
-    activeAlerts = await interactionService.checkPrescription(patientId, allActiveMedicines);
+    activeAlerts = await interactionService.checkActiveRegimen(patientId, allActiveMedicines);
   }
 
   return {
