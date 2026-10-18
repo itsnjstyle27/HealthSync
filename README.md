@@ -2,7 +2,36 @@
 
 > A secure, privacy-first, consent-governed digital healthcare interoperability platform enabling patients, hospitals, and insurance providers to access and manage medical records with complete control.
 
+![Node.js](https://img.shields.io/badge/Node.js-Express%205-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose-47A248?style=flat-square&logo=mongodb&logoColor=white)
+![React](https://img.shields.io/badge/React-19-20232A?style=flat-square&logo=react&logoColor=61DAFB)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
+![Socket.IO](https://img.shields.io/badge/Socket.IO-realtime-010101?style=flat-square&logo=socketdotio&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-182%20(Jest)-C21325?style=flat-square&logo=jest&logoColor=white)
+![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
+
 HealthSync solves the problem of fragmented healthcare records by aggregating patient data across hospitals, diagnostic centers, and paper files into a single, unified digital health identity. Patients retain full ownership over their data, granting temporary, scoped access to doctors and insurers via QR codes and OTP verification.
+
+![Patient dashboard](docs/screenshots/dashboard.png)
+
+## 📸 Screenshots
+
+| Health timeline | Medical records |
+|---|---|
+| ![Health timeline with AI assistant and record filters](docs/screenshots/timeline.png) | ![Medical records list](docs/screenshots/records.png) |
+| **Follow-up safety net** | **Consent & sharing** |
+| ![Follow-ups extracted from reports](docs/screenshots/followups.png) | ![Scoped, time-limited access codes](docs/screenshots/consents.png) |
+
+<details>
+<summary>Landing page</summary>
+
+![Landing page](docs/screenshots/landing.png)
+
+</details>
+
+<sub>Screenshots use a fictional demo patient.</sub>
+
+📘 For a full walkthrough of the concepts and workflows, see the [HealthSync guide (PDF)](docs/HealthSync-Concepts-and-Workflow-Guide.pdf).
 
 ---
 
@@ -65,9 +94,12 @@ HealthSync solves the problem of fragmented healthcare records by aggregating pa
 * **Email & Utilities:** Nodemailer, Winston Logger, Compression, Cookie Parser
 
 ### Frontend
-* **Framework:** React 18, Vite
-* **Styling:** TailwindCSS, Lucide React Icons
+* **Framework:** React 19, Vite, React Router
+* **Styling:** Tailwind CSS 4, Lucide React Icons
 * **Real-time Client:** Socket.IO Client
+
+### Testing
+* **Backend:** 182 Jest + Supertest tests across auth, OCR, follow-ups, insurance, consent and the AI pipeline
 
 ---
 
@@ -105,9 +137,11 @@ HealthSync/
 
 ## ⚙️ Getting Started
 
+Requirements: **Node.js 20+** and **MongoDB** (local install, Atlas, or `docker run -d -p 27017:27017 mongo:7`).
+
 ### 1. Clone the repository
 ```bash
-git clone https://github.com/AYUSH-P-SINGH/HealthSync.git
+git clone https://github.com/itsnjstyle27/HealthSync.git
 cd HealthSync
 ```
 
@@ -125,34 +159,18 @@ npm install
 
 ### 3. Configure Environment Variables
 
-Create a `.env` file in `Backend/`:
+Copy the example file and fill in the two token secrets (64+ random characters each):
 
-```env
-PORT=5000
-MONGO_URI=mongodb://localhost:27017/healthsync
-
-ACCESS_TOKEN_SECRET=your_access_token_secret
-REFRESH_TOKEN_SECRET=your_refresh_token_secret
-
-ACCESS_TOKEN_EXPIRY=15m
-REFRESH_TOKEN_EXPIRY=7d
-
-CLIENT_URL=http://localhost:5173
-
-EMAIL_HOST=smtp.mailtrap.io
-EMAIL_PORT=2525
-EMAIL_USER=your_email_user
-EMAIL_PASS=your_email_pass
-
-OCR_MAX_CONCURRENT=2
-OCR_MIN_CONFIDENCE=55
+```bash
+cd Backend
+cp .env.example .env
 ```
 
-Create a `.env` file in `Frontend/`:
+Everything else has working defaults. [`Backend/.env.example`](Backend/.env.example) documents every setting:
+- **SMTP** is optional. Without it, new accounts are verified automatically in development.
+- **AI summaries and embeddings** are off until you set `AI_API_KEY`. OCR and the rule-based follow-up extractor work fully offline.
 
-```env
-VITE_API_URL=http://localhost:5000/api
-```
+The frontend calls `http://localhost:5000/api` by default. To point it elsewhere, set `VITE_API_URL` in `Frontend/.env`.
 
 ### 4. Run Development Servers
 
@@ -161,7 +179,14 @@ VITE_API_URL=http://localhost:5000/api
 npm run dev
 
 # Start Frontend development server (from Frontend folder)
-npm run dev
+npm run dev        # http://localhost:3000
+```
+
+### 5. Run the tests
+
+```bash
+cd Backend
+npm test           # uses MONGO_URI_TEST from .env
 ```
 
 ---
@@ -181,6 +206,13 @@ npm run dev
 
 ---
 
+## 👥 Contributors
+
+- [Neerav Mishra](https://github.com/itsnjstyle27): creator and maintainer. Built authentication, the landing and sign-in flows, the patient and hospital dashboards, the admin portal, the OCR pipeline and the follow-up safety net.
+- [Ayush Pratap Singh](https://github.com/AYUSH-P-SINGH): insurance and claims, the medication cabinet, the HealthSync ID system, and the AI health assistant with its RAG pipeline.
+
+---
+
 ## 📄 License
 
-This project is licensed under the MIT License.
+This project is licensed under the [MIT License](LICENSE).
