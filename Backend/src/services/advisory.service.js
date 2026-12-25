@@ -3,7 +3,7 @@
  *
  * Three layers, in priority order:
  *   1. Admin-published advisories (HealthAdvisory model) — authoritative.
- *   2. WHO "Disease Outbreak News" RSS feed — best-effort supplement,
+ *   2. WHO "Disease Outbreak News" feed: best-effort supplement,
  *      cached in memory, never blocks the response.
  *   3. Rotating daily healthcare tips — shown so the Health tab is never
  *      empty when there is nothing to warn about.
@@ -13,7 +13,11 @@ const auditService = require('./audit.service');
 const ApiError = require('../utils/ApiError');
 const logger = require('../utils/logger');
 
-const WHO_FEED_URL = 'https://www.who.int/feeds/entity/csr/don/en/rss.xml';
+const WHO_FEED_URL =
+  'https://www.who.int/api/news/diseaseoutbreaknews' +
+  '?$top=5&$orderby=PublicationDateAndTime%20desc' +
+  '&$select=Title,PublicationDateAndTime,UrlName,Summary';
+const WHO_ITEM_URL = 'https://www.who.int/emergencies/disease-outbreak-news/item/';
 const WHO_TIMEOUT_MS = 5000;
 const WHO_CACHE_OK_MS = 6 * 60 * 60 * 1000; // refresh every 6h on success
 const WHO_CACHE_FAIL_MS = 30 * 60 * 1000; // retry after 30min on failure
@@ -45,7 +49,7 @@ const HEALTH_TIPS = [
 ];
 
 /** Deterministic daily rotation — same 3 tips for everyone on a given day. */
-const getDailyTips = (count = 3) => {
+const getDailyTips = (count) => {
   const dayOfYear = Math.floor(
     (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
   );
@@ -56,45 +60,18 @@ const getDailyTips = (count = 3) => {
   return tips;
 };
 
-/** Minimal RSS <item> parser — avoids adding an XML dependency. */
-const parseRssItems = (xml, limit = 5) => {
-  const items = [];
-  const itemRe = /<item>([\s\S]*?)<\/item>/g;
-  const pick = (block, tag) => {
-    const m = block.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
-    if (!m) return null;
-    return m[1]
-      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&#39;|&apos;/g, "'")
-      .replace(/&quot;/g, '"')
-      .trim();
-  };
-
-  let match;
-  while ((match = itemRe.exec(xml)) !== null && items.length < limit) {
-    const block = match[1];
-    const title = pick(block, 'title');
-    if (!title) continue;
-    items.push({
-      title,
-      link: pick(block, 'link'),
-      publishedAt: pick(block, 'pubDate'),
-      summary: (pick(block, 'description') || '').slice(0, 400),
-      source: 'WHO Disease Outbreak News',
-    });
-  }
-  return items;
-};
+const toAlert = (item) => ({
+  title: item.Title,
+  link: WHO_ITEM_URL + encodeURIComponent(item.UrlName),
+  publishedAt: item.PublicationDateAndTime,
+  summary: (item.Summary || '').slice(0, 400),
+  source: 'WHO Disease Outbreak News',
+});
 
 /** Fetch WHO outbreak news, memory-cached. Never throws. */
 const getExternalAlerts = async () => {
   const now = Date.now();
   if (now - whoCache.fetchedAt < whoCache.ttl) return whoCache.items;
-  if (typeof fetch !== 'function') return [];
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), WHO_TIMEOUT_MS);
@@ -104,8 +81,7 @@ const getExternalAlerts = async () => {
       headers: { 'User-Agent': 'HealthSync/1.0 (health advisory feed)' },
     });
     if (!res.ok) throw new Error(`WHO feed HTTP ${res.status}`);
-    const xml = await res.text();
-    const items = parseRssItems(xml, 5);
+    const items = (await res.json()).value.map(toAlert);
     whoCache = { fetchedAt: now, ttl: WHO_CACHE_OK_MS, items };
     return items;
   } catch (error) {
@@ -236,5 +212,4 @@ module.exports = {
   listAll,
   updateAdvisory,
   deleteAdvisory,
-  getDailyTips,
 };

@@ -201,15 +201,16 @@ Response (200):
 ```
 1. requestId        → Unique tracking ID for request logs
 2. cors()           → Origin-restricted CORS
-3. applySecurity()  → Helmet, HPP, XSS, Mongo Sanitization
+3. applySecurity()  → Helmet, XSS (query and headers)
 4. morgan()         → Request logging (via Winston stream)
 5. compression()    → Response compression
 6. express.json()   → Body parser
 7. cookieParser()   → Parse cookies
-8. generalLimiter  → 100 req / 15 min
-9. routes          → API route handlers
-10. notFound        → 404 handler
-11. errorHandler    → Global error handler
+8. applyBodySanitizers() → Mongo operator sanitization and HPP on parsed bodies
+9. generalLimiter  → 100 req / 15 min
+10. routes         → API route handlers
+11. notFound        → 404 handler
+12. errorHandler    → Global error handler
 ```
 
 ---

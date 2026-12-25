@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { authApi } from "../lib/api.js";
-import { connectSocket, disconnectSocket } from "../lib/socket.js";
+import { authApi, currentToken, setSessionHandlers } from "../lib/api.js";
+import { connectSocket, disconnectSocket, reconnectSocket } from "../lib/socket.js";
 
 const AuthContext = createContext(null);
 
 const STORAGE_KEY = "healthsync_auth";
+const SIGNED_OUT = { accessToken: null, user: null, role: null };
 
 // The UI/routes use 'patient' | 'hospital' | 'admin'. The backend
 // (Backend/src/constants/roles.js) uses 'user' | 'hospital' | 'admin', and
@@ -27,9 +28,9 @@ const toAppRole = (apiRole) => {
 function readStoredAuth() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : { accessToken: null, user: null, role: null };
+    return raw ? JSON.parse(raw) : SIGNED_OUT;
   } catch {
-    return { accessToken: null, user: null, role: null };
+    return SIGNED_OUT;
   }
 }
 
@@ -48,25 +49,20 @@ export function AuthProvider({ children }) {
     }
   }, [accessToken, user, role]);
 
-  // Keep the realtime socket connection in lockstep with the session:
-  // (re)connect whenever we have a fresh access token, drop it on logout.
-  // Access tokens are short-lived (15 min) and rotate via silent refresh —
-  // this effect reconnects with the new token whenever `accessToken` changes.
+  // `accessToken` is the one from login. lib/api.js renews it when it expires,
+  // without changing this state, and signs the user out if it cannot.
   useEffect(() => {
-    if (accessToken) {
-      connectSocket(accessToken);
-    } else {
-      disconnectSocket();
-    }
-    return () => {
-      // Only tear down on unmount, not on every token refresh — leaving
-      // this empty avoids a disconnect/reconnect flicker between renders.
-    };
+    setSessionHandlers({ onRefreshed: reconnectSocket, onExpired: () => setAuth(SIGNED_OUT) });
+  }, []);
+
+  useEffect(() => {
+    if (!accessToken) return undefined;
+    connectSocket(accessToken);
+    return disconnectSocket;
   }, [accessToken]);
 
-  // On first load: validate any stored access token, and if that fails
-  // (expired — access tokens only last 15 minutes), try a silent refresh
-  // using the HttpOnly refresh-token cookie before giving up.
+  // On first load: check the stored session, or start one from the HttpOnly
+  // refresh-token cookie when nothing is stored.
   useEffect(() => {
     let cancelled = false;
 
@@ -78,23 +74,14 @@ export function AuthProvider({ children }) {
       // a missing field can never silently demote a hospital to "patient".
       const resolveRole = (apiRole) => (apiRole ? toAppRole(apiRole) : stored.role || "patient");
 
-      if (stored.accessToken) {
-        try {
-          const data = await authApi.me(stored.accessToken);
-          if (!cancelled) setAuth({ accessToken: stored.accessToken, user: data.data, role: resolveRole(data.data.role) });
-          return;
-        } catch {
-          // fall through to silent refresh
-        }
-      }
-
       try {
-        const refreshed = await authApi.refresh();
-        const newToken = refreshed.data.accessToken;
-        const me = await authApi.me(newToken);
-        if (!cancelled) setAuth({ accessToken: newToken, user: me.data, role: resolveRole(me.data.role) });
+        const token = stored.accessToken || (await authApi.refresh()).data.accessToken;
+        const me = await authApi.me(token);
+        if (!cancelled) {
+          setAuth({ accessToken: currentToken(token), user: me.data, role: resolveRole(me.data.role) });
+        }
       } catch {
-        if (!cancelled) setAuth({ accessToken: null, user: null, role: null });
+        if (!cancelled) setAuth(SIGNED_OUT);
       }
     };
 
@@ -105,7 +92,6 @@ export function AuthProvider({ children }) {
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Registration only creates the account (Backend/src/services/auth.service.js
@@ -141,7 +127,7 @@ export function AuthProvider({ children }) {
     } catch {
       // best-effort — clear local session regardless
     }
-    setAuth({ accessToken: null, user: null, role: null });
+    setAuth(SIGNED_OUT);
   };
 
   const value = useMemo(

@@ -62,9 +62,10 @@ const insuranceSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    // Set by an admin's approval; sign-in is refused until then
     isVerified: {
       type: Boolean,
-      default: true,
+      default: false,
     },
     verificationToken: {
       type: String,
@@ -155,14 +156,6 @@ insuranceSchema.methods.incrementLoginAttempts = async function () {
   }
 
   return this.updateOne(updates);
-};
-
-// Reset login attempts after successful login
-insuranceSchema.methods.resetLoginAttempts = async function () {
-  return this.updateOne({
-    $set: { loginAttempts: 0 },
-    $unset: { lockUntil: 1 },
-  });
 };
 
 // Remove sensitive fields & expose role

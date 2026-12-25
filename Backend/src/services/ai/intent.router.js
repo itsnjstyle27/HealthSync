@@ -38,34 +38,11 @@ const classifyIntent = (query = '') => {
   const safeQuery = String(query || '').trim();
   if (!safeQuery) return 'FACT_RETRIEVAL';
 
-  // 1. High-priority check for medical advice / diagnostic intent
-  for (const pattern of MEDICAL_ADVICE_PATTERNS) {
-    if (pattern.test(safeQuery)) {
-      return 'UNSUPPORTED_MEDICAL_ADVICE';
-    }
-  }
-
-  // 2. Historical Comparison Intent
-  for (const pattern of COMPARISON_PATTERNS) {
-    if (pattern.test(safeQuery)) {
-      return 'RECORD_COMPARISON';
-    }
-  }
-
-  // 3. Report Summarization Intent
-  for (const pattern of SUMMARY_PATTERNS) {
-    if (pattern.test(safeQuery)) {
-      return 'RECORD_SUMMARY';
-    }
-  }
-
-  // 4. Default: Specific Fact Retrieval
+  const matches = (pattern) => pattern.test(safeQuery);
+  if (MEDICAL_ADVICE_PATTERNS.some(matches)) return 'UNSUPPORTED_MEDICAL_ADVICE';
+  if (COMPARISON_PATTERNS.some(matches)) return 'RECORD_COMPARISON';
+  if (SUMMARY_PATTERNS.some(matches)) return 'RECORD_SUMMARY';
   return 'FACT_RETRIEVAL';
 };
 
-module.exports = {
-  classifyIntent,
-  MEDICAL_ADVICE_PATTERNS,
-  COMPARISON_PATTERNS,
-  SUMMARY_PATTERNS,
-};
+module.exports = { classifyIntent };

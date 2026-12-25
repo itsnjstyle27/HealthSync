@@ -144,6 +144,4 @@ refreshTokenSchema.statics.deleteAllTokens = async function (userId) {
   return this.deleteMany({ userId });
 };
 
-refreshTokenSchema.statics.hashToken = sha256;
-
 module.exports = mongoose.model('RefreshToken', refreshTokenSchema);

@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const { bcryptSaltRounds, maxLoginAttempts, lockDurationMs } = require('../config/jwt.config');
 
 const userSchema = new mongoose.Schema(
@@ -184,20 +185,46 @@ userSchema.virtual('age').get(function () {
   return years;
 });
 
+// Accounts created before healthSyncId was stored use the first 8 hex digits of
+// their _id, which patients may already have shared with a hospital or insurer.
+const legacyHealthSyncId = (id) => `HS-${id.toString().slice(0, 8).toUpperCase()}`;
+
 /**
- * Formatted patient ID: HS-XXXXXXXX (first 8 hex chars of _id).
+ * Patient ID shown to users: HS-XXXXXXXX.
  */
 userSchema.virtual('patientId').get(function () {
   if (this.healthSyncId) return this.healthSyncId;
   if (!this._id) return null;
-  return `HS-${this._id.toString().slice(0, 8).toUpperCase()}`;
+  return legacyHealthSyncId(this._id);
 });
+
+/**
+ * Find a patient by HealthSync ID, including accounts that only have a legacy ID.
+ */
+userSchema.statics.findByHealthSyncId = async function (id) {
+  const healthSyncId = String(id).trim().toUpperCase();
+  const patient = await this.findOne({ healthSyncId });
+  if (patient || !/^HS-[0-9A-F]{8}$/.test(healthSyncId)) return patient;
+
+  const prefix = healthSyncId.slice(3).toLowerCase();
+  return this.findOne({
+    healthSyncId: null,
+    _id: {
+      $gte: new mongoose.Types.ObjectId(prefix.padEnd(24, '0')),
+      $lte: new mongoose.Types.ObjectId(prefix.padEnd(24, 'f')),
+    },
+  });
+};
 
 // ─── Pre-save Hook: Hash Password & HealthSync ID ──────
 // Mongoose 9 no longer passes a `next` callback to pre-hooks; use an async function instead.
 userSchema.pre('save', async function () {
-  if (!this.healthSyncId && this._id) {
-    this.healthSyncId = `HS-${this._id.toString().slice(0, 8).toUpperCase()}`;
+  if (!this.healthSyncId) {
+    // Random rather than derived from _id: those 8 digits are the creation time
+    // in seconds, so two sign-ups in one second would collide.
+    this.healthSyncId = this.isNew
+      ? `HS-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+      : legacyHealthSyncId(this._id);
   }
   if (!this.isModified('password')) return;
   this.password = await bcrypt.hash(this.password, bcryptSaltRounds);
@@ -237,16 +264,6 @@ userSchema.methods.incrementLoginAttempts = async function () {
   }
 
   return this.updateOne(updates);
-};
-
-/**
- * Reset login attempts after successful login.
- */
-userSchema.methods.resetLoginAttempts = async function () {
-  return this.updateOne({
-    $set: { loginAttempts: 0 },
-    $unset: { lockUntil: 1 },
-  });
 };
 
 /**

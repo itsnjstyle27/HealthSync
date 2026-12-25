@@ -17,7 +17,8 @@ if (!fs.existsSync(PROFILE_DIR)) {
 }
 
 // ─── Allowed MIME Types ────────────────────────────────
-const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+const EXTENSION_BY_MIME = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+const ALLOWED_MIMES = Object.keys(EXTENSION_BY_MIME);
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 // ─── Storage Configuration ─────────────────────────────
@@ -26,9 +27,9 @@ const profileStorage = multer.diskStorage({
     cb(null, PROFILE_DIR);
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    const uniqueName = `${req.user.id}-${Date.now()}${ext}`;
-    cb(null, uniqueName);
+    // Never keep the client's extension: these files are served statically, and
+    // an .html file sent as image/png would run as a page.
+    cb(null, `${req.user.id}-${Date.now()}${EXTENSION_BY_MIME[file.mimetype]}`);
   },
 });
 
@@ -53,8 +54,4 @@ const profileUpload = multer({
   fileFilter,
 });
 
-module.exports = {
-  profileUpload,
-  UPLOAD_DIR,
-  PROFILE_DIR,
-};
+module.exports = { profileUpload };

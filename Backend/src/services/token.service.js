@@ -45,15 +45,6 @@ const generateRefreshToken = () => {
 };
 
 /**
- * Verify and decode a JWT access token.
- * @param {string} token - JWT string
- * @returns {Object} Decoded payload
- */
-const verifyAccessToken = (token) => {
-  return jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
-};
-
-/**
  * Save a new refresh token to the database.
  * Creates a new token family if no family is provided (e.g., on login).
  *
@@ -139,7 +130,6 @@ const deleteRefreshToken = async (rawToken) => {
 module.exports = {
   generateAccessToken,
   generateRefreshToken,
-  verifyAccessToken,
   saveRefreshToken,
   findRefreshToken,
   rotateRefreshToken,

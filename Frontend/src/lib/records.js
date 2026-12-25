@@ -28,7 +28,7 @@ export const ALERT_STYLES = {
 };
 
 /** Advisory severity → banner/card styling. */
-export const SEVERITY_STYLES = {
+const SEVERITY_STYLES = {
   critical: { chip: "bg-rose-100 text-rose-700", card: "border-rose-200 bg-rose-50", label: "Critical" },
   warning: { chip: "bg-amber-100 text-amber-800", card: "border-amber-200 bg-amber-50", label: "Warning" },
   advisory: { chip: "bg-sky-100 text-sky-700", card: "border-sky-200 bg-sky-50", label: "Advisory" },

@@ -1,4 +1,6 @@
-const { body, param, query } = require('express-validator');
+const { body, param } = require('express-validator');
+
+const insurerIdValidator = [param('insurerId').isMongoId().withMessage('Invalid insurer id.')];
 
 const searchPatientValidator = [
   param('healthSyncId')
@@ -22,6 +24,11 @@ const requestAccessValidator = [
     .optional()
     .isArray()
     .withMessage('Permissions must be an array of string permissions.'),
+  body('expiryDays')
+    .optional()
+    .isInt({ min: 1, max: 365 })
+    .withMessage('Access can be requested for 1 to 365 days.')
+    .toInt(),
 ];
 
 const respondConsentValidator = [
@@ -31,6 +38,10 @@ const respondConsentValidator = [
     .notEmpty()
     .isIn(['approve', 'reject'])
     .withMessage("Action must be either 'approve' or 'reject'."),
+  body('permissions')
+    .optional()
+    .isArray()
+    .withMessage('Permissions must be an array of string permissions.'),
 ];
 
 const issuePolicyValidator = [
@@ -45,6 +56,11 @@ const issuePolicyValidator = [
     .withMessage('Premium amount must be a number.')
     .custom((val) => val >= 0)
     .withMessage('Premium cannot be negative.'),
+  body('durationMonths')
+    .optional()
+    .isInt({ min: 1, max: 120 })
+    .withMessage('Policy duration must be between 1 and 120 months.')
+    .toInt(),
 ];
 
 const submitClaimValidator = [
@@ -65,9 +81,14 @@ const updateClaimValidator = [
     .notEmpty()
     .isIn(['submitted', 'in_review', 'approved', 'rejected', 'more_documents_required'])
     .withMessage('Invalid claim status.'),
+  body('approvedAmount')
+    .optional()
+    .isFloat({ min: 0 })
+    .withMessage('Approved amount must be a positive number.'),
 ];
 
 module.exports = {
+  insurerIdValidator,
   searchPatientValidator,
   requestAccessValidator,
   respondConsentValidator,

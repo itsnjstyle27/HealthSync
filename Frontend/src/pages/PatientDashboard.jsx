@@ -27,7 +27,6 @@ import {
   X,
   ShieldCheck,
   Copy,
-  FileCode,
   History,
   QrCode,
   ShieldPlus,
@@ -1491,12 +1490,10 @@ function InsurancePatientView({ profile, accessToken, onActivity }) {
   const [requests, setRequests] = useState([]);
   const [policies, setPolicies] = useState([]);
   const [claims, setClaims] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
   const [selectedPermissions, setSelectedPermissions] = useState({});
-  const [selectedDisclosure, setSelectedDisclosure] = useState(null);
 
   // Claim Form State
   const [claimForm, setClaimForm] = useState({
@@ -1520,7 +1517,6 @@ function InsurancePatientView({ profile, accessToken, onActivity }) {
   };
 
   const loadData = useCallback(async () => {
-    setLoading(true);
     setError("");
     try {
       const [reqRes, polRes, clmRes, unreadRes] = await Promise.all([
@@ -1535,8 +1531,6 @@ function InsurancePatientView({ profile, accessToken, onActivity }) {
       setUnreadCounts(unreadRes.data || {});
     } catch (err) {
       setError(err.message || "Failed to load insurance data.");
-    } finally {
-      setLoading(false);
     }
   }, [accessToken]);
 
@@ -1557,8 +1551,8 @@ function InsurancePatientView({ profile, accessToken, onActivity }) {
     setMessage("");
     try {
       const permissions = selectedPermissions[linkId];
-      await patientApi.respondToInsuranceRequest(linkId, { action, permissions }, accessToken);
-      setMessage(`Insurance access request ${action}d successfully.`);
+      const res = await patientApi.respondToInsuranceRequest(linkId, { action, permissions }, accessToken);
+      setMessage(res.message);
       loadData();
       onActivity?.();
     } catch (err) {

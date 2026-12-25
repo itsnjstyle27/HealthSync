@@ -100,10 +100,12 @@ export default function Login() {
               id="signup-success-title"
               className="mt-4 font-display text-lg font-bold text-brand-900"
             >
-              Account successfully created
+              {role === "insurance" ? "Application received" : "Account successfully created"}
             </h2>
             <p className="mt-1.5 text-sm text-slate-500">
-              Log in with your new account to continue.
+              {role === "insurance"
+                ? "An administrator must approve your company before you can log in."
+                : "Log in with your new account to continue."}
             </p>
             <button
               type="button"

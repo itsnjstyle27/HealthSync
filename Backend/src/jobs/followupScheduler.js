@@ -202,4 +202,4 @@ const stop = () => {
   }
 };
 
-module.exports = { start, stop, runSweep, dueTierFor, _state: () => ({ running, active: Boolean(timer) }) };
+module.exports = { start, stop, runSweep };

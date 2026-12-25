@@ -1,4 +1,5 @@
 const insuranceService = require('../services/insurance.service');
+const claimInteractionService = require('../services/claimInteraction.service');
 const authService = require('../services/auth.service');
 const asyncHandler = require('../utils/asyncHandler');
 const ApiResponse = require('../utils/ApiResponse');
@@ -15,7 +16,7 @@ const getProfile = asyncHandler(async (req, res) => {
  * GET /api/insurance/dashboard
  */
 const getDashboardSummary = asyncHandler(async (req, res) => {
-  const insuranceId = req.user.id || req.user._id;
+  const insuranceId = req.user.id;
   const userResult = await authService.getCurrentUser(insuranceId, req.user.role);
 
   const [pendingRequests, approvedPatients, policies, claims] = await Promise.all([
@@ -43,8 +44,7 @@ const getDashboardSummary = asyncHandler(async (req, res) => {
  * GET /api/insurance/search/:healthSyncId
  */
 const searchPatient = asyncHandler(async (req, res) => {
-  const { healthSyncId } = req.params;
-  const result = await insuranceService.searchPatientByHealthSyncId(healthSyncId);
+  const result = await insuranceService.searchPatientByHealthSyncId(req.params.healthSyncId);
   res.status(200).json(ApiResponse.success(result, 'Patient lookup successful.'));
 });
 
@@ -52,8 +52,12 @@ const searchPatient = asyncHandler(async (req, res) => {
  * POST /api/insurance/request-access
  */
 const requestAccess = asyncHandler(async (req, res) => {
-  const insuranceId = req.user.id || req.user._id;
-  const result = await insuranceService.requestAccess(insuranceId, req.body);
+  const result = await insuranceService.requestAccess(
+    req.user.id,
+    req.body,
+    req.ip,
+    req.headers['user-agent']
+  );
   res.status(201).json(ApiResponse.created(result, 'Access request sent to patient successfully.'));
 });
 
@@ -61,9 +65,7 @@ const requestAccess = asyncHandler(async (req, res) => {
  * GET /api/insurance/patients
  */
 const listPatients = asyncHandler(async (req, res) => {
-  const insuranceId = req.user.id || req.user._id;
-  const { status } = req.query;
-  const result = await insuranceService.getInsurancePatients(insuranceId, status);
+  const result = await insuranceService.getInsurancePatients(req.user.id, req.query.status);
   res.status(200).json(ApiResponse.success(result, 'Patient list retrieved successfully.'));
 });
 
@@ -71,9 +73,12 @@ const listPatients = asyncHandler(async (req, res) => {
  * GET /api/insurance/patient/:id/records
  */
 const getPatientRecords = asyncHandler(async (req, res) => {
-  const insuranceId = req.user.id || req.user._id;
-  const patientId = req.params.id;
-  const records = await insuranceService.getPatientScopedRecords(insuranceId, patientId);
+  const records = await insuranceService.getPatientScopedRecords(
+    req.user.id,
+    req.params.id,
+    req.ip,
+    req.headers['user-agent']
+  );
   res.status(200).json(ApiResponse.success(records, 'Scoped patient records retrieved successfully.'));
 });
 
@@ -81,8 +86,12 @@ const getPatientRecords = asyncHandler(async (req, res) => {
  * POST /api/insurance/policy
  */
 const issuePolicy = asyncHandler(async (req, res) => {
-  const insuranceId = req.user.id || req.user._id;
-  const result = await insuranceService.issuePolicy(insuranceId, req.body);
+  const result = await insuranceService.issuePolicy(
+    req.user.id,
+    req.body,
+    req.ip,
+    req.headers['user-agent']
+  );
   res.status(201).json(ApiResponse.created(result, 'Policy issued and disclosure hash generated successfully.'));
 });
 
@@ -90,8 +99,7 @@ const issuePolicy = asyncHandler(async (req, res) => {
  * GET /api/insurance/policies
  */
 const listPolicies = asyncHandler(async (req, res) => {
-  const insuranceId = req.user.id || req.user._id;
-  const policies = await insuranceService.getPolicies({ insurance: insuranceId });
+  const policies = await insuranceService.getPolicies({ insurance: req.user.id });
   res.status(200).json(ApiResponse.success(policies, 'Insurance policies retrieved successfully.'));
 });
 
@@ -99,8 +107,7 @@ const listPolicies = asyncHandler(async (req, res) => {
  * GET /api/insurance/claims
  */
 const listClaims = asyncHandler(async (req, res) => {
-  const insuranceId = req.user.id || req.user._id;
-  const claims = await insuranceService.getClaims({ insurance: insuranceId });
+  const claims = await insuranceService.getClaims({ insurance: req.user.id });
   res.status(200).json(ApiResponse.success(claims, 'Insurance claims retrieved successfully.'));
 });
 
@@ -108,15 +115,17 @@ const listClaims = asyncHandler(async (req, res) => {
  * PATCH /api/insurance/claims/:claimId/status
  */
 const updateClaimStatus = asyncHandler(async (req, res) => {
-  const insuranceId = req.user.id || req.user._id;
-  const { claimId } = req.params;
-  const result = await insuranceService.updateClaimStatus(insuranceId, claimId, req.body);
+  const result = await insuranceService.updateClaimStatus(
+    req.user.id,
+    req.params.claimId,
+    req.body,
+    req.ip,
+    req.headers['user-agent']
+  );
   res.status(200).json(ApiResponse.success(result, 'Claim status updated successfully.'));
 });
 
 // ─── Claim Interaction (messaging, documents, appeals) ──
-
-const claimInteractionService = require('../services/claimInteraction.service');
 
 /**
  * GET /api/insurance/claims/:claimId
@@ -148,7 +157,14 @@ const getClaimMessages = asyncHandler(async (req, res) => {
  * POST /api/insurance/claims/:claimId/messages
  */
 const sendClaimMessage = asyncHandler(async (req, res) => {
-  const result = await claimInteractionService.sendMessage('insurance', req.user.id, req.params.claimId, req.body);
+  const result = await claimInteractionService.sendMessage(
+    'insurance',
+    req.user.id,
+    req.params.claimId,
+    req.body,
+    req.ip,
+    req.headers['user-agent']
+  );
   res.status(201).json(ApiResponse.created(result, 'Message sent to patient.'));
 });
 
@@ -156,7 +172,13 @@ const sendClaimMessage = asyncHandler(async (req, res) => {
  * POST /api/insurance/claims/:claimId/document-requests
  */
 const requestClaimDocuments = asyncHandler(async (req, res) => {
-  const result = await claimInteractionService.requestDocuments(req.user.id, req.params.claimId, req.body.items);
+  const result = await claimInteractionService.requestDocuments(
+    req.user.id,
+    req.params.claimId,
+    req.body.items,
+    req.ip,
+    req.headers['user-agent']
+  );
   res.status(200).json(ApiResponse.success(result, 'Document request sent to patient.'));
 });
 
@@ -164,11 +186,53 @@ const requestClaimDocuments = asyncHandler(async (req, res) => {
  * PATCH /api/insurance/claims/:claimId/appeal
  */
 const resolveClaimAppeal = asyncHandler(async (req, res) => {
-  const result = await claimInteractionService.resolveAppeal(req.user.id, req.params.claimId, req.body);
+  const result = await claimInteractionService.resolveAppeal(
+    req.user.id,
+    req.params.claimId,
+    req.body,
+    req.ip,
+    req.headers['user-agent']
+  );
   res.status(200).json(ApiResponse.success(result, 'Appeal updated successfully.'));
 });
 
+/**
+ * GET /api/admin/insurers/pending
+ */
+const listPendingInsurers = asyncHandler(async (req, res) => {
+  res.status(200).json(ApiResponse.success(await insuranceService.getPendingInsurers()));
+});
+
+/**
+ * PATCH /api/admin/insurers/:insurerId/approve
+ */
+const approveInsurer = asyncHandler(async (req, res) => {
+  const { message } = await insuranceService.approveInsurer(
+    req.user.id,
+    req.params.insurerId,
+    req.ip,
+    req.headers['user-agent']
+  );
+  res.status(200).json(ApiResponse.success(null, message));
+});
+
+/**
+ * DELETE /api/admin/insurers/:insurerId
+ */
+const declineInsurer = asyncHandler(async (req, res) => {
+  const { message } = await insuranceService.declineInsurer(
+    req.user.id,
+    req.params.insurerId,
+    req.ip,
+    req.headers['user-agent']
+  );
+  res.status(200).json(ApiResponse.success(null, message));
+});
+
 module.exports = {
+  listPendingInsurers,
+  approveInsurer,
+  declineInsurer,
   getProfile,
   getDashboardSummary,
   searchPatient,

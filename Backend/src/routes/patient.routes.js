@@ -36,6 +36,13 @@ const {
   scheduleValidator,
   dismissValidator,
 } = require('../validators/followup.validator');
+const { submitClaimValidator, respondConsentValidator } = require('../validators/insurance.validator');
+const {
+  sendMessageValidator,
+  getMessagesValidator,
+  fulfillDocumentValidator,
+  fileAppealValidator,
+} = require('../validators/claimInteraction.validator');
 const { profileUpload } = require('../config/upload.config');
 const { reportUpload, handleUploadError } = require('../config/reportUpload.config');
 const { reportScanLimiter } = require('../middleware/rateLimiter');
@@ -100,10 +107,20 @@ router.patch(
 router.get('/insurance-requests', patientController.listInsuranceRequests);
 
 // Approve / reject an incoming insurance access request
-router.patch('/insurance-requests/:linkId/respond', patientController.respondToInsuranceRequest);
+router.patch(
+  '/insurance-requests/:linkId/respond',
+  respondConsentValidator,
+  validate,
+  patientController.respondToInsuranceRequest
+);
 
 // Revoke active consent for an insurance organization
-router.patch('/insurance-requests/:linkId/revoke', patientController.revokeInsuranceConsent);
+router.patch(
+  '/insurance-requests/:linkId/revoke',
+  revokeValidator,
+  validate,
+  patientController.revokeInsuranceConsent
+);
 
 // ─── Insurance Policies & Claims ───────────────────────
 
@@ -111,18 +128,10 @@ router.patch('/insurance-requests/:linkId/revoke', patientController.revokeInsur
 router.get('/policies', patientController.listPatientPolicies);
 
 // Submit and track insurance claims
-const { submitClaimValidator } = require('../validators/insurance.validator');
 router.post('/claims', submitClaimValidator, validate, patientController.submitPatientClaim);
 router.get('/claims', patientController.listPatientClaims);
 
 // ─── Claim Interaction: patient ↔ insurer ──────────────
-const {
-  sendMessageValidator,
-  getMessagesValidator,
-  fulfillDocumentValidator,
-  fileAppealValidator,
-} = require('../validators/claimInteraction.validator');
-
 // Unread message counts across all my claims (for badges)
 router.get('/claims/unread', patientController.getClaimUnreadCounts);
 

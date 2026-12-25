@@ -174,15 +174,6 @@ const verifyReportBuffer = (buffer) => {
   return format;
 };
 
-/** Kept for callers that specifically require a PDF. */
-const verifyPdfBuffer = (buffer) => {
-  const format = verifyReportBuffer(buffer);
-  if (format.kind !== 'pdf') {
-    throw ApiError.badRequest('That file is not a valid PDF.');
-  }
-  return true;
-};
-
 /**
  * Translate multer's own errors into our ApiError shape so the client gets a
  * useful message instead of a raw MulterError.
@@ -206,7 +197,6 @@ const handleUploadError = (err, req, res, next) => {
 module.exports = {
   reportUpload,
   verifyReportBuffer,
-  verifyPdfBuffer,
   verifyBatchSize,
   sniffFormat,
   handleUploadError,

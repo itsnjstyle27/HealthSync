@@ -60,7 +60,6 @@ const validateGrounding = ({ answer, citations = [], chunks = [] }) => {
       isGrounded: false,
       validCitations: [],
       ungroundedTokens: [],
-      confidenceAdjustment: 'low',
     };
   }
 
@@ -85,9 +84,9 @@ const validateGrounding = ({ answer, citations = [], chunks = [] }) => {
   const chunkMap = new Map(chunks.map((c) => [String(c.chunkId || c._id || c.recordId || c.record), c.text || '']));
   for (const citation of validCitations) {
     const citedText = (chunkMap.get(String(citation.chunkId)) || chunkMap.get(String(citation.recordId)) || '').toLowerCase();
-    if (citation.excerpt) {
-      const excerptTokens = extractNumericalTokens(citation.excerpt);
-      for (const tok of excerptTokens) {
+    if (citation.snippet) {
+      const snippetTokens = extractNumericalTokens(citation.snippet);
+      for (const tok of snippetTokens) {
         if (!citedText.includes(tok)) {
           const digits = tok.replace(/[^\d.]/g, '');
           if (digits && !citedText.includes(digits)) {
@@ -104,7 +103,6 @@ const validateGrounding = ({ answer, citations = [], chunks = [] }) => {
     isGrounded,
     validCitations,
     ungroundedTokens,
-    confidenceAdjustment: isGrounded ? null : 'low',
   };
 };
 

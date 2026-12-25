@@ -5,28 +5,44 @@ const InsuranceConsent = require('../models/InsuranceConsent');
 const Policy = require('../models/Policy');
 const Disclosure = require('../models/Disclosure');
 const Claim = require('../models/Claim');
+const MedicalRecord = require('../models/MedicalRecord');
 const ApiError = require('../utils/ApiError');
+const MESSAGES = require('../constants/messages');
 const auditService = require('./audit.service');
-const logger = require('../utils/logger');
 const socket = require('../socket');
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const findActiveConsent = (insuranceId, patientId) =>
+  InsuranceConsent.findOne({
+    insurance: insuranceId,
+    patient: patientId,
+    status: 'approved',
+    expiresAt: { $gt: new Date() },
+  });
+
+/** Generate an unused PREFIX-YEAR-NNNNNN number for a field with a unique index. */
+const generateUniqueNumber = async (Model, field, prefix) => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const candidate = `${prefix}-${new Date().getFullYear()}-${crypto.randomInt(100000, 1000000)}`;
+    if (!(await Model.exists({ [field]: candidate }))) return candidate;
+  }
+  throw ApiError.internal(`Could not generate a unique ${prefix} number. Please retry.`);
+};
+
+/** Add calendar months, clamping to the last day of a shorter month (31 Jan + 1 = 28 Feb). */
+const addMonths = (date, months) => {
+  const result = new Date(date);
+  result.setMonth(result.getMonth() + months);
+  if (result.getDate() !== date.getDate()) result.setDate(0);
+  return result;
+};
 
 /**
  * Search patient by HealthSync ID (returns masked, non-confidential info).
  */
 const searchPatientByHealthSyncId = async (healthSyncId) => {
-  const queryId = healthSyncId.trim().toUpperCase();
-  
-  // Find patient by healthSyncId
-  let patient = await User.findOne({ healthSyncId: queryId });
-  
-  // Fallback: search by mongo ID prefix match if query matches format HS-XXXXXXXX
-  if (!patient && queryId.startsWith('HS-')) {
-    const rawHex = queryId.replace('HS-', '').toLowerCase();
-    if (rawHex.length === 8) {
-      const users = await User.find();
-      patient = users.find((u) => u._id.toString().toUpperCase().startsWith(rawHex.toUpperCase()));
-    }
-  }
+  const patient = await User.findByHealthSyncId(healthSyncId);
 
   if (!patient) {
     throw ApiError.notFound(`No patient found with HealthSync ID ${healthSyncId}.`);
@@ -42,7 +58,7 @@ const searchPatientByHealthSyncId = async (healthSyncId) => {
   return {
     patientName: `${patient.fullName.firstName} ${patient.fullName.lastName}`,
     maskedEmail,
-    healthSyncId: patient.healthSyncId || patient.patientId,
+    healthSyncId: patient.patientId,
     age: patient.age,
     gender: patient.gender || 'Not specified',
     bloodGroup: patient.bloodGroup || 'Not specified',
@@ -52,19 +68,24 @@ const searchPatientByHealthSyncId = async (healthSyncId) => {
 /**
  * Insurance company sends an access request to a patient.
  */
-const requestAccess = async (insuranceId, { healthSyncId, purpose, permissions, expiryDays = 30 }) => {
-  const queryId = healthSyncId.trim().toUpperCase();
-  const patient = await User.findOne({ healthSyncId: queryId });
+const requestAccess = async (
+  insuranceId,
+  { healthSyncId, purpose, permissions, expiryDays = 30 },
+  ip,
+  userAgent
+) => {
+  const patient = await User.findByHealthSyncId(healthSyncId);
 
   if (!patient) {
     throw ApiError.notFound(`Patient with HealthSync ID ${healthSyncId} not found.`);
   }
 
-  // Check if an active or pending request already exists
+  // An expired consent or request must not block a new one.
   const existingConsent = await InsuranceConsent.findOne({
     patient: patient._id,
     insurance: insuranceId,
     status: { $in: ['pending', 'approved'] },
+    expiresAt: { $gt: new Date() },
   });
 
   if (existingConsent) {
@@ -74,21 +95,19 @@ const requestAccess = async (insuranceId, { healthSyncId, purpose, permissions, 
     throw ApiError.badRequest('A pending access request has already been sent to this patient.');
   }
 
-  const expiresAt = new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000);
   const consent = await InsuranceConsent.create({
     patient: patient._id,
     insurance: insuranceId,
     purpose,
-    permissions: permissions || ['medicalHistory', 'allergies', 'prescriptions', 'reports', 'bloodGroup'],
-    expiresAt,
-    status: 'pending',
+    permissions, // the schema default grants every scope
+    expiresAt: new Date(Date.now() + expiryDays * DAY_MS),
   });
 
   auditService.logAuthEvent({
     userId: insuranceId,
     action: 'INSURANCE_ACCESS_REQUESTED',
-    ip: '127.0.0.1',
-    userAgent: 'InsurancePortal',
+    ip,
+    userAgent,
     success: true,
     metadata: { patientId: patient._id, consentId: consent._id },
   });
@@ -111,7 +130,13 @@ const getPatientInsuranceRequests = async (patientId) => {
 /**
  * Patient responds to insurance consent request (Approve or Reject).
  */
-const respondToInsuranceRequest = async (patientId, linkId, { action, permissions }) => {
+const respondToInsuranceRequest = async (
+  patientId,
+  linkId,
+  { action, permissions },
+  ip,
+  userAgent
+) => {
   const consent = await InsuranceConsent.findOne({ _id: linkId, patient: patientId });
 
   if (!consent) {
@@ -122,25 +147,27 @@ const respondToInsuranceRequest = async (patientId, linkId, { action, permission
     throw ApiError.badRequest(`Cannot respond to request with status '${consent.status}'.`);
   }
 
-  if (action === 'approve') {
-    consent.status = 'approved';
-    if (permissions && Array.isArray(permissions) && permissions.length > 0) {
-      consent.permissions = permissions;
-    }
-  } else if (action === 'reject') {
-    consent.status = 'rejected';
-  } else {
-    throw ApiError.badRequest("Action must be 'approve' or 'reject'.");
+  const approved = action === 'approve';
+  if (approved && consent.expiresAt <= new Date()) {
+    throw ApiError.badRequest('This request has expired. Ask the insurer to send a new one.');
+  }
+  // An empty list means the patient unticked everything, not "use the default".
+  if (approved && permissions?.length === 0) {
+    throw ApiError.badRequest('Select at least one type of record to share, or reject the request.');
   }
 
+  consent.status = approved ? 'approved' : 'rejected';
+  if (approved && permissions) {
+    consent.permissions = permissions;
+  }
   consent.respondedAt = new Date();
   await consent.save();
 
   auditService.logAuthEvent({
     userId: patientId,
-    action: action === 'approve' ? 'INSURANCE_CONSENT_APPROVED' : 'INSURANCE_CONSENT_REJECTED',
-    ip: '127.0.0.1',
-    userAgent: 'PatientPortal',
+    action: approved ? 'INSURANCE_CONSENT_APPROVED' : 'INSURANCE_CONSENT_REJECTED',
+    ip,
+    userAgent,
     success: true,
     metadata: { consentId: consent._id, insuranceId: consent.insurance },
   });
@@ -154,7 +181,7 @@ const respondToInsuranceRequest = async (patientId, linkId, { action, permission
 /**
  * Patient revokes active insurance consent.
  */
-const revokeInsuranceConsent = async (patientId, linkId) => {
+const revokeInsuranceConsent = async (patientId, linkId, ip, userAgent) => {
   const consent = await InsuranceConsent.findOne({ _id: linkId, patient: patientId });
 
   if (!consent) {
@@ -171,8 +198,8 @@ const revokeInsuranceConsent = async (patientId, linkId) => {
   auditService.logAuthEvent({
     userId: patientId,
     action: 'INSURANCE_CONSENT_REVOKED',
-    ip: '127.0.0.1',
-    userAgent: 'PatientPortal',
+    ip,
+    userAgent,
     success: true,
     metadata: { consentId: consent._id, insuranceId: consent.insurance },
   });
@@ -184,38 +211,76 @@ const revokeInsuranceConsent = async (patientId, linkId) => {
 
 /**
  * List patient links for insurance organization (pending vs approved).
+ * Includes requests the patient has not approved, so only identity is returned.
  */
 const getInsurancePatients = async (insuranceId, status) => {
   const query = { insurance: insuranceId };
   if (status) query.status = status;
 
   return InsuranceConsent.find(query)
-    .populate('patient', 'fullName email mobileNumber dob gender bloodGroup healthSyncId address emergencyContact')
+    .populate('patient', 'fullName healthSyncId')
     .sort({ updatedAt: -1 });
+};
+
+const findRecords = (patientId, filter) =>
+  MedicalRecord.find({ patient: patientId, ...filter })
+    .sort({ recordDate: -1 })
+    .limit(100)
+    .populate('hospital', 'name')
+    .lean();
+
+const listMedicalHistory = async (patient) => {
+  const diagnoses = await findRecords(patient._id, { type: 'diagnosis' });
+  return [
+    ...patient.chronicConditions.map((condition) => ({ condition, status: 'Chronic' })),
+    ...diagnoses.map((record) => ({
+      condition: record.condition || record.title,
+      status: 'Diagnosed',
+      date: record.recordDate,
+    })),
+  ];
+};
+
+const listActivePrescriptions = async (patient) => {
+  const records = await findRecords(patient._id, { type: 'prescription', isActivePrescription: true });
+  return records.flatMap((record) =>
+    record.medicines.map((medicine) => ({
+      medication: medicine.name,
+      dosage: [medicine.dosage, medicine.frequency].filter(Boolean).join(', '),
+      doctor: record.doctorName || record.hospital?.name || 'Self-reported',
+      date: record.recordDate,
+    }))
+  );
+};
+
+const listReports = async (patient) => {
+  const records = await findRecords(patient._id, { type: 'lab_report' });
+  return records.map((record) => ({
+    title: record.title,
+    testDate: record.recordDate,
+    result: record.labResults
+      .map(({ name, value, unit }) => `${name}: ${[value, unit].filter(Boolean).join(' ')}`)
+      .join('; '),
+    lab: record.hospital?.name || 'Self-reported',
+  }));
 };
 
 /**
  * Fetch permission-scoped patient medical records for approved insurer.
  */
-const getPatientScopedRecords = async (insuranceId, patientId) => {
-  const consent = await InsuranceConsent.findOne({
-    insurance: insuranceId,
-    patient: patientId,
-    status: 'approved',
-    expiresAt: { $gt: new Date() },
-  }).populate('patient');
+const getPatientScopedRecords = async (insuranceId, patientId, ip, userAgent) => {
+  const consent = await findActiveConsent(insuranceId, patientId).populate('patient');
 
   if (!consent) {
     throw ApiError.forbidden('No active approved consent found to view this patient\'s records.');
   }
 
   const patient = consent.patient;
-  const permissions = consent.permissions || [];
+  const { permissions } = consent;
 
-  // Scoped Record Data Construction
   const scopedData = {
     patientName: `${patient.fullName.firstName} ${patient.fullName.lastName}`,
-    healthSyncId: patient.healthSyncId || patient.patientId,
+    healthSyncId: patient.patientId,
     dob: patient.dob,
     gender: patient.gender,
     permissionsGranted: permissions,
@@ -226,38 +291,26 @@ const getPatientScopedRecords = async (insuranceId, patientId) => {
   }
 
   if (permissions.includes('allergies')) {
-    scopedData.allergies = [
-      { name: 'Penicillin', severity: 'High', diagnosedYear: 2021 },
-      { name: 'Dust Mites', severity: 'Mild', diagnosedYear: 2019 },
-    ];
+    scopedData.allergies = patient.allergies.map((name) => ({ name }));
   }
 
   if (permissions.includes('medicalHistory')) {
-    scopedData.medicalHistory = [
-      { condition: 'Hypertension', status: 'Managed', diagnosedYear: 2022 },
-      { condition: 'Type 2 Diabetes (Pre-diabetic)', status: 'Monitored', diagnosedYear: 2023 },
-    ];
+    scopedData.medicalHistory = await listMedicalHistory(patient);
   }
 
   if (permissions.includes('prescriptions')) {
-    scopedData.prescriptions = [
-      { medication: 'Amoxicillin 500mg', dosage: '1 tablet twice daily', doctor: 'Dr. R. K. Verma', date: '2025-11-10' },
-      { medication: 'Metformin 500mg', dosage: '1 tablet daily', doctor: 'Dr. S. Mehta', date: '2026-01-15' },
-    ];
+    scopedData.prescriptions = await listActivePrescriptions(patient);
   }
 
   if (permissions.includes('reports')) {
-    scopedData.reports = [
-      { title: 'Complete Blood Count (CBC)', testDate: '2026-02-14', result: 'Normal', lab: 'PathKind Diagnostics' },
-      { title: 'HbA1c Glycated Hemoglobin', testDate: '2026-03-01', result: '6.1% (Pre-diabetic)', lab: 'Apollo Diagnostics' },
-    ];
+    scopedData.reports = await listReports(patient);
   }
 
   auditService.logAuthEvent({
     userId: insuranceId,
     action: 'INSURANCE_VIEWED_RECORDS',
-    ip: '127.0.0.1',
-    userAgent: 'InsurancePortal',
+    ip,
+    userAgent,
     success: true,
     metadata: { patientId, permissions },
   });
@@ -266,35 +319,25 @@ const getPatientScopedRecords = async (insuranceId, patientId) => {
 };
 
 /**
- * Issue insurance policy and generate cryptographically signed SHA-256 disclosure hash.
+ * Issue an insurance policy and store a SHA-256 hash of the records it was based on.
  */
-const issuePolicy = async (insuranceId, { patientId, type, coverageAmount, premium, durationMonths = 12 }) => {
-  const consent = await InsuranceConsent.findOne({
-    insurance: insuranceId,
-    patient: patientId,
-    status: 'approved',
-  });
+const issuePolicy = async (
+  insuranceId,
+  { patientId, type, coverageAmount, premium, durationMonths = 12 },
+  ip,
+  userAgent
+) => {
+  const consent = await findActiveConsent(insuranceId, patientId);
 
   if (!consent) {
     throw ApiError.badRequest('Cannot issue policy without active approved patient consent.');
   }
 
-  const patient = await User.findById(patientId);
-  if (!patient) {
-    throw ApiError.notFound('Patient not found.');
-  }
+  const recordSnapshot = await getPatientScopedRecords(insuranceId, patientId, ip, userAgent);
+  const recordHash = crypto.createHash('sha256').update(JSON.stringify(recordSnapshot)).digest('hex');
 
-  // Fetch full record snapshot based on granted permissions
-  const recordSnapshot = await getPatientScopedRecords(insuranceId, patientId);
-
-  // Compute SHA-256 hash of the records snapshot
-  const snapshotString = JSON.stringify(recordSnapshot);
-  const recordHash = crypto.createHash('sha256').update(snapshotString).digest('hex');
-
-  // Generate unique Policy Number
-  const policyNumber = `POL-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+  const policyNumber = await generateUniqueNumber(Policy, 'policyNumber', 'POL');
   const issueDate = new Date();
-  const expiryDate = new Date(Date.now() + durationMonths * 30 * 24 * 60 * 60 * 1000);
 
   const policy = await Policy.create({
     patient: patientId,
@@ -305,7 +348,7 @@ const issuePolicy = async (insuranceId, { patientId, type, coverageAmount, premi
     coverageAmount,
     premium,
     issueDate,
-    expiryDate,
+    expiryDate: addMonths(issueDate, Number(durationMonths)),
     status: 'active',
   });
 
@@ -325,8 +368,8 @@ const issuePolicy = async (insuranceId, { patientId, type, coverageAmount, premi
   auditService.logAuthEvent({
     userId: insuranceId,
     action: 'INSURANCE_POLICY_ISSUED',
-    ip: '127.0.0.1',
-    userAgent: 'InsurancePortal',
+    ip,
+    userAgent,
     success: true,
     metadata: { policyId: policy._id, recordHash },
   });
@@ -347,30 +390,21 @@ const getPolicies = async (queryFilter) => {
 };
 
 /**
- * Submit an insurance claim (Patient or Hospital).
+ * Submit an insurance claim (patient).
  */
-const submitClaim = async (patientId, { policyId, hospitalName, diagnosis, claimAmount, documents }) => {
+const submitClaim = async (
+  patientId,
+  { policyId, hospitalName, diagnosis, claimAmount, documents },
+  ip,
+  userAgent
+) => {
   const policy = await Policy.findOne({ _id: policyId, patient: patientId, status: 'active' });
 
   if (!policy) {
     throw ApiError.notFound('Active insurance policy not found for this patient.');
   }
 
-  // Generate a collision-safe claim number (claimNumber is unique-indexed;
-  // pure Math.random() could collide and crash the insert).
-  let claimNumber;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const candidate = `CLM-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
-    // eslint-disable-next-line no-await-in-loop
-    const exists = await Claim.exists({ claimNumber: candidate });
-    if (!exists) {
-      claimNumber = candidate;
-      break;
-    }
-  }
-  if (!claimNumber) {
-    throw ApiError.internal('Could not generate a unique claim number. Please retry.');
-  }
+  const claimNumber = await generateUniqueNumber(Claim, 'claimNumber', 'CLM');
 
   const claim = await Claim.create({
     patient: patientId,
@@ -395,8 +429,8 @@ const submitClaim = async (patientId, { policyId, hospitalName, diagnosis, claim
   auditService.logAuthEvent({
     userId: patientId,
     action: 'CLAIM_SUBMITTED',
-    ip: '127.0.0.1',
-    userAgent: 'PatientPortal',
+    ip,
+    userAgent,
     success: true,
     metadata: { claimId: claim._id, claimNumber },
   });
@@ -420,7 +454,13 @@ const getClaims = async (queryFilter) => {
 /**
  * Update claim status (Insurance organization).
  */
-const updateClaimStatus = async (insuranceId, claimId, { status, approvedAmount, rejectionReason, comment }) => {
+const updateClaimStatus = async (
+  insuranceId,
+  claimId,
+  { status, approvedAmount, rejectionReason, comment },
+  ip,
+  userAgent
+) => {
   const claim = await Claim.findOne({ _id: claimId, insurance: insuranceId });
 
   if (!claim) {
@@ -443,8 +483,8 @@ const updateClaimStatus = async (insuranceId, claimId, { status, approvedAmount,
   auditService.logAuthEvent({
     userId: insuranceId,
     action: 'CLAIM_STATUS_UPDATED',
-    ip: '127.0.0.1',
-    userAgent: 'InsurancePortal',
+    ip,
+    userAgent,
     success: true,
     metadata: { claimId: claim._id, status },
   });
@@ -454,7 +494,51 @@ const updateClaimStatus = async (insuranceId, claimId, { status, approvedAmount,
   return claim;
 };
 
+/** Insurers that signed up and wait for an admin's decision, oldest first. */
+const getPendingInsurers = () =>
+  Insurance.find({ isVerified: false })
+    .select('companyName email mobileNumber registrationNumber address website createdAt')
+    .sort({ createdAt: 1 })
+    .lean();
+
+const logInsurerDecision = (adminId, action, insurer, ip, userAgent) =>
+  auditService.logAuthEvent({
+    userId: adminId,
+    action,
+    ip,
+    userAgent,
+    success: true,
+    metadata: {
+      insuranceId: insurer._id,
+      companyName: insurer.companyName,
+      registrationNumber: insurer.registrationNumber,
+    },
+  });
+
+const approveInsurer = async (adminId, insurerId, ip, userAgent) => {
+  const insurer = await Insurance.findOneAndUpdate({ _id: insurerId, isVerified: false }, { isVerified: true });
+  if (!insurer) throw ApiError.notFound(MESSAGES.INSURER_NOT_PENDING);
+
+  await logInsurerDecision(adminId, 'INSURER_APPROVED', insurer, ip, userAgent);
+  return { message: `${insurer.companyName} is approved and can now log in.` };
+};
+
+/**
+ * Delete an application. It has no patient data yet, and keeping it would block
+ * the real company from signing up with the same registration number.
+ */
+const declineInsurer = async (adminId, insurerId, ip, userAgent) => {
+  const insurer = await Insurance.findOneAndDelete({ _id: insurerId, isVerified: false });
+  if (!insurer) throw ApiError.notFound(MESSAGES.INSURER_NOT_PENDING);
+
+  await logInsurerDecision(adminId, 'INSURER_DECLINED', insurer, ip, userAgent);
+  return { message: `The application from ${insurer.companyName} was declined and removed.` };
+};
+
 module.exports = {
+  getPendingInsurers,
+  approveInsurer,
+  declineInsurer,
   searchPatientByHealthSyncId,
   requestAccess,
   getPatientInsuranceRequests,

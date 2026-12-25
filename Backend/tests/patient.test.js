@@ -146,17 +146,6 @@ describe('Patient / User Dashboard API Integration Tests', () => {
   describe('Profile Picture Upload & Delete', () => {
     const testImagePath = path.join(__dirname, 'test_avatar.png');
 
-    beforeAll(() => {
-      // Create a dummy image file for testing
-      fs.writeFileSync(testImagePath, 'dummy image content');
-    });
-
-    afterAll(() => {
-      if (fs.existsSync(testImagePath)) {
-        fs.unlinkSync(testImagePath);
-      }
-    });
-
     it('should upload profile picture successfully', async () => {
       const res = await request(app)
         .post('/api/patients/profile/picture')

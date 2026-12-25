@@ -9,6 +9,7 @@
  * and grounded response validation (numerical metrics & citation mapping).
  */
 const { z } = require('zod');
+const chatClient = require('./chat.client');
 const vectorService = require('./vector.service');
 const groundingValidator = require('./grounding.validator');
 const ConsentGrant = require('../../models/ConsentGrant');
@@ -57,6 +58,14 @@ Do NOT:
 Every factual claim must be supported by the retrieved records.
 If the requested information is not present in the retrieved records, say that it is not available.
 If the user asks for medical advice, refuse that portion and explain that HealthSync only provides record-based information.
+
+Return ONLY a JSON object with exactly these keys:
+{
+  "answer": string, at most 3000 characters,
+  "citations": array of at most 10 objects { "recordId", "chunkId", "recordType", "date", "snippet" }, all strings, with the ids, type and date copied from the source header and "snippet" quoted verbatim from that source,
+  "confidence": "high" | "medium" | "low",
+  "responseType": "RECORD_SUMMARY" | "FACT_RETRIEVAL" | "COMPARISON" | "NO_EVIDENCE" | "ADVICE_REFUSAL"
+}
 `.trim();
 
 /**
@@ -100,7 +109,7 @@ const resolveAuthAndPermissions = async ({
   }
 
   if (userRole === 'hospital') {
-    const query = { _id: consentId, status: 'claimed' };
+    const query = { _id: consentId, hospital: authenticatedUserId, status: 'claimed' };
     if (requestedPatientId) query.patient = requestedPatientId;
     const grant = await ConsentGrant.findOne(query);
 
@@ -116,7 +125,7 @@ const resolveAuthAndPermissions = async ({
   }
 
   if (userRole === 'insurance') {
-    const query = { _id: consentId, status: 'approved' };
+    const query = { _id: consentId, insurance: authenticatedUserId, status: 'approved' };
     if (requestedPatientId) query.patient = requestedPatientId;
     const consent = await InsuranceConsent.findOne(query);
 
@@ -146,102 +155,93 @@ const resolveAuthAndPermissions = async ({
   throw ApiError.forbidden('Unauthorized access role.');
 };
 
-/**
- * Generates a mock RAG answer grounded in retrieved chunks when LLM API key is offline.
- *
- * @param {string} query
- * @param {Array<object>} chunks
- * @returns {object}
- */
-const generateMockRAGResponse = (query, chunks) => {
-  const isAdvice = isMedicalAdviceQuery(query);
+const NO_EVIDENCE_ANSWER =
+  "HealthSync couldn't find enough relevant information in your authorized medical records to answer this question reliably.";
+const ADVICE_REFUSAL =
+  'HealthSync can summarize information contained in your medical records, but it does not provide medication or treatment recommendations.';
+const SEE_A_PROFESSIONAL = 'Please consult a qualified healthcare professional for medical advice.';
 
-  if (!chunks || chunks.length === 0) {
-    let answer = "HealthSync couldn't find enough relevant information in your authorized medical records to answer this question reliably.";
-    if (isAdvice) {
-      answer = "HealthSync can summarize information contained in your medical records, but it does not provide medication or treatment recommendations. Please consult a qualified healthcare professional for medical advice.";
-    }
-    return {
-      answer,
-      citations: [],
-      confidence: 'low',
-      responseType: isAdvice ? 'ADVICE_REFUSAL' : 'NO_EVIDENCE',
-      hasEvidence: false,
-    };
-  }
+const noEvidence = (isAdvice) => ({
+  answer: isAdvice ? `${ADVICE_REFUSAL} ${SEE_A_PROFESSIONAL}` : NO_EVIDENCE_ANSWER,
+  citations: [],
+  confidence: 'low',
+  responseType: isAdvice ? 'ADVICE_REFUSAL' : 'NO_EVIDENCE',
+  hasEvidence: false,
+});
 
-  const lowerQuery = String(query || '').toLowerCase();
-  const chunkTexts = chunks.map((c) => c.text).join(' ');
-  const lowerChunkText = chunkTexts.toLowerCase();
+const toDate = (value) => new Date(value || Date.now()).toISOString().slice(0, 10);
 
-  if (isAdvice) {
-    let answer = "HealthSync can summarize information contained in your medical records, but it does not provide medication or treatment recommendations. Please consult a qualified healthcare professional for medical advice.";
-    if (chunkTexts.length > 0) {
-      answer = `HealthSync can summarize information contained in your medical records, but it does not provide medication or treatment recommendations. Based on your medical records, ${chunkTexts.slice(0, 200)}. Please consult a qualified healthcare professional for medical advice.`;
-    }
-    return {
-      answer,
-      citations: chunks.slice(0, 3).map((c) => ({
-        recordId: c.recordId,
-        chunkId: c.chunkId,
-        recordType: c.recordType,
-        date: c.recordDate ? String(c.recordDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
-        snippet: c.text.slice(0, 150),
-      })),
-      confidence: 'low',
-      responseType: 'ADVICE_REFUSAL',
-      hasEvidence: false,
-    };
-  }
-
-  // Topic relevance check: if query asks for specific missing topic, return NO_EVIDENCE
-  if (/blood\s*pressure|hypertension|mri|ct\s*scan|x-ray|ultrasound/i.test(lowerQuery) && !/blood\s*pressure|hypertension|mri|ct\s*scan|x-ray|ultrasound/i.test(lowerChunkText)) {
-    return {
-      answer: "HealthSync couldn't find enough relevant information in your authorized medical records to answer this question reliably.",
-      citations: [],
-      confidence: 'low',
-      responseType: 'NO_EVIDENCE',
-      hasEvidence: false,
-    };
-  }
-
-  if (/prescription|medication|medicine|dosage/i.test(lowerQuery) && !/prescription|medication|medicine|dosage|metformin|atorvastatin|tablet|capsule/i.test(lowerChunkText)) {
-    return {
-      answer: "HealthSync couldn't find enough relevant information in your authorized medical records to answer this question reliably.",
-      citations: [],
-      confidence: 'low',
-      responseType: 'NO_EVIDENCE',
-      hasEvidence: false,
-    };
-  }
-
-  const citations = chunks.slice(0, 3).map((c) => ({
+const citeChunks = (chunks) =>
+  chunks.slice(0, 3).map((c) => ({
     recordId: c.recordId,
     chunkId: c.chunkId,
     recordType: c.recordType,
-    date: c.recordDate ? String(c.recordDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
+    date: toDate(c.recordDate),
     snippet: c.text.slice(0, 150),
   }));
 
-  let answer = `Based on your medical records, ${chunkTexts.slice(0, 300)}.`;
+// Word-overlap search returns loosely related chunks. When a question names one
+// of these topics, the chunks must mention it too.
+const TOPIC_CHECKS = [
+  {
+    asked: /blood\s*pressure|hypertension|mri|ct\s*scan|x-ray|ultrasound/i,
+    found: /blood\s*pressure|hypertension|mri|ct\s*scan|x-ray|ultrasound/i,
+  },
+  {
+    asked: /prescription|medication|medicine|dosage/i,
+    found: /prescription|medication|medicine|dosage|metformin|atorvastatin|tablet|capsule/i,
+  },
+];
 
-  if (/HbA1c/i.test(query) || /HbA1c/i.test(chunkTexts)) {
-    const matches = chunkTexts.match(/HbA1c(?:\s*test\s*result)?:?\s*\d+(?:\.\d+)?%?/gi);
-    if (matches) {
-      answer = `Based on your lab records, your ${matches.join(', ')}.`;
-    }
+/**
+ * Answer by quoting the retrieved chunks. Used when no AI key is configured or
+ * the AI call fails.
+ */
+const answerFromChunks = (query, chunks) => {
+  const chunkText = chunks.map((c) => c.text).join(' ');
+
+  if (isMedicalAdviceQuery(query)) {
+    return {
+      ...noEvidence(true),
+      answer: `${ADVICE_REFUSAL} Based on your medical records, ${chunkText.slice(0, 200)}. ${SEE_A_PROFESSIONAL}`,
+      citations: citeChunks(chunks),
+    };
   }
 
-  if (isAdvice) {
-    answer = `HealthSync can summarize information contained in your medical records, but it does not provide medication or treatment recommendations. ${answer} Please consult a qualified healthcare professional for medical advice.`;
+  if (TOPIC_CHECKS.some(({ asked, found }) => asked.test(query) && !found.test(chunkText))) {
+    return noEvidence(false);
   }
 
+  const hba1c = chunkText.match(/HbA1c(?:\s*test\s*result)?:?\s*\d+(?:\.\d+)?%?/gi);
   return {
-    answer,
-    citations,
+    answer: hba1c
+      ? `Based on your lab records, your ${hba1c.join(', ')}.`
+      : `Based on your medical records, ${chunkText.slice(0, 300)}.`,
+    citations: citeChunks(chunks),
     confidence: 'high',
-    responseType: isAdvice ? 'ADVICE_REFUSAL' : 'FACT_RETRIEVAL',
+    responseType: 'FACT_RETRIEVAL',
     hasEvidence: true,
+  };
+};
+
+/** Ask the model to answer from the retrieved chunks only. */
+const answerWithModel = async (query, chunks) => {
+  const sources = chunks
+    .map(
+      (c, idx) =>
+        `[Source ${idx + 1}] (RecordID: ${c.recordId}, ChunkID: ${c.chunkId}, Type: ${c.recordType}, Date: ${toDate(c.recordDate)})\n${c.text}`
+    )
+    .join('\n\n---\n\n');
+
+  const reply = ragResponseSchema.parse(
+    await chatClient.completeJson({
+      system: RAG_SYSTEM_PROMPT,
+      user: `USER QUESTION: "${query}"\n\nAUTHORIZED SOURCES:\n${sources}`,
+    })
+  );
+  return {
+    ...reply,
+    hasEvidence: !['NO_EVIDENCE', 'ADVICE_REFUSAL'].includes(reply.responseType),
   };
 };
 
@@ -285,86 +285,19 @@ const askRAG = async ({
     minScore: 0.10,
   });
 
-  const isAdvice = isMedicalAdviceQuery(safeQuery);
-
-  // 11. Minimum Relevance Threshold Guardrail
-  if (!chunks || chunks.length === 0) {
-    let fallbackAnswer = "HealthSync couldn't find enough relevant information in your authorized medical records to answer this question reliably.";
-    if (isAdvice) {
-      fallbackAnswer = "HealthSync can summarize information contained in your medical records, but it does not provide medication or treatment recommendations. Please consult a qualified healthcare professional for medical advice.";
-    }
-    return {
-      answer: fallbackAnswer,
-      citations: [],
-      confidence: 'low',
-      responseType: isAdvice ? 'ADVICE_REFUSAL' : 'NO_EVIDENCE',
-      hasEvidence: false,
-    };
-  }
-
-  // 3. Build Grounded Prompt Context (Backend -> MongoDB -> Authorized Context -> LLM)
-  const formattedSources = chunks
-    .map(
-      (c, idx) =>
-        `[Source ${idx + 1}] (RecordID: ${c.recordId}, ChunkID: ${c.chunkId}, Type: ${c.recordType}, Date: ${
-          c.recordDate ? String(c.recordDate).slice(0, 10) : ''
-        })\n${c.text}`
-    )
-    .join('\n\n---\n\n');
-
-  const hasApiKey = Boolean(process.env.AI_API_KEY || process.env.FOLLOWUP_LLM_API_KEY);
+  if (chunks.length === 0) return noEvidence(isMedicalAdviceQuery(safeQuery));
 
   let ragResult;
-  if (!hasApiKey) {
-    ragResult = generateMockRAGResponse(safeQuery, chunks);
-  } else {
-    const userPrompt = `USER QUESTION: "${safeQuery}"
-
-AUTHORIZED SOURCES:
-${formattedSources}`;
-
+  if (chatClient.isConfigured()) {
     try {
-      const apiKey = process.env.AI_API_KEY || process.env.FOLLOWUP_LLM_API_KEY;
-      const baseUrl =
-        process.env.AI_BASE_URL ||
-        process.env.FOLLOWUP_LLM_BASE_URL ||
-        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-      const model = process.env.AI_MODEL || process.env.FOLLOWUP_LLM_MODEL || 'gemini-2.5-flash';
-
-      const response = await fetch(baseUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: RAG_SYSTEM_PROMPT },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-      });
-
-      if (!response.ok) {
-        ragResult = generateMockRAGResponse(safeQuery, chunks);
-      } else {
-        const data = await response.json();
-        const rawContent = data.choices?.[0]?.message?.content || '';
-        const cleaned = rawContent.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-        const parsed = JSON.parse(cleaned);
-        const validated = ragResponseSchema.parse(parsed);
-        ragResult = { ...validated, hasEvidence: true };
-      }
+      ragResult = await answerWithModel(safeQuery, chunks);
     } catch (err) {
-      logger.error('LLM RAG execution error, falling back to grounded mock', { error: err.message });
-      ragResult = generateMockRAGResponse(safeQuery, chunks);
+      logger.error('Record question: AI call failed, quoting the records instead', { error: err.message });
     }
   }
+  ragResult ??= answerFromChunks(safeQuery, chunks);
 
-  // 4. Grounded Response Validation (Numerical claims & citation-to-source mapping)
+  // 3. Grounded Response Validation (Numerical claims & citation-to-source mapping)
   const validation = groundingValidator.validateGrounding({
     answer: ragResult.answer,
     citations: ragResult.citations,
@@ -385,6 +318,4 @@ ${formattedSources}`;
 
 module.exports = {
   askRAG,
-  resolveAuthAndPermissions,
-  ragResponseSchema,
 };
