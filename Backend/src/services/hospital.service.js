@@ -5,6 +5,7 @@
  */
 const Hospital = require('../models/Hospital');
 const HospitalPatient = require('../models/HospitalPatient');
+const MedicalRecord = require('../models/MedicalRecord');
 const auditService = require('./audit.service');
 const ApiError = require('../utils/ApiError');
 const logger = require('../utils/logger');
@@ -124,12 +125,13 @@ const getDashboardSummary = async (hospitalId) => {
   ).length;
   const completenessPercent = Math.round((filledCount / profileFields.length) * 100);
 
-  const [totalPatients, pendingRequests] = await Promise.all([
+  const [totalPatients, pendingRequests, totalRecords] = await Promise.all([
     HospitalPatient.countDocuments({ hospital: hospitalId, status: 'active' }),
     HospitalPatient.countDocuments({ hospital: hospitalId, status: 'pending' }),
+    MedicalRecord.countDocuments({ hospital: hospitalId }),
   ]);
 
-  // Appointment/record counts remain placeholders until those models exist.
+  // The appointment count stays a placeholder until that model exists.
   return {
     hospital: hospital.toJSON(),
     dashboard: {
@@ -137,7 +139,7 @@ const getDashboardSummary = async (hospitalId) => {
       totalPatients,
       pendingRequests,
       upcomingAppointments: 0,
-      totalRecords: 0,
+      totalRecords,
     },
   };
 };

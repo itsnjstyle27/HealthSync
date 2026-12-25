@@ -14,6 +14,7 @@ import {
   Power,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
+import InsurerApprovals from "../components/InsurerApprovals.jsx";
 import { advisoryApi } from "../lib/api.js";
 import { severityMeta } from "../lib/records.js";
 import { formatDate } from "../lib/format.js";
@@ -33,7 +34,7 @@ const emptyForm = () => ({
 });
 
 /**
- * Admin dashboard — health advisory management.
+ * Admin dashboard: insurer approval and health advisory management.
  * Advisories published here appear instantly on every patient's dashboard
  * banner and Health tab, with the listed precautions.
  */
@@ -271,6 +272,8 @@ export default function AdminDashboard() {
             </button>
           </form>
         )}
+
+        <InsurerApprovals accessToken={accessToken} onDecided={setNotice} />
 
         {/* Advisory list */}
         <h2 className="mt-8 font-display text-lg font-bold text-brand-900">All advisories</h2>

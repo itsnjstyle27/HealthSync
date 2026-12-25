@@ -136,6 +136,11 @@ const hospitalSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Shorthand for the many views that show a hospital as "name, city".
+hospitalSchema.virtual('city').get(function () {
+  return this.address?.city || null;
+});
+
 // Hash password before saving
 // Mongoose 9 no longer passes a `next` callback to pre-hooks; use an async function instead.
 hospitalSchema.pre('save', async function () {
@@ -176,16 +181,6 @@ hospitalSchema.methods.incrementLoginAttempts = async function () {
   }
 
   return this.updateOne(updates);
-};
-
-/**
- * Reset login attempts after successful login.
- */
-hospitalSchema.methods.resetLoginAttempts = async function () {
-  return this.updateOne({
-    $set: { loginAttempts: 0 },
-    $unset: { lockUntil: 1 },
-  });
 };
 
 // Remove sensitive fields when converting to JSON (mirrors User.js)

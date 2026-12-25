@@ -141,7 +141,7 @@ export default function HealthView({ accessToken }) {
                   </div>
                   <div className="mt-1 text-xs text-slate-400">
                     {alert.source}
-                    {alert.publishedAt ? ` · ${alert.publishedAt}` : ""}
+                    {alert.publishedAt ? ` · ${formatDate(alert.publishedAt)}` : ""}
                   </div>
                 </a>
               ))}

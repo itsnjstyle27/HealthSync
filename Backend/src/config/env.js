@@ -40,7 +40,7 @@ const validateEnv = () => {
     console.error('╔══════════════════════════════════════════════════╗');
     console.error('║  FATAL: Environment validation failed           ║');
     console.error('╠══════════════════════════════════════════════════╣');
-    result.error.errors.forEach((err) => {
+    result.error.issues.forEach((err) => {
       console.error(`║  ✖  ${err.path.join('.')}: ${err.message}`);
     });
     console.error('║                                                  ║');

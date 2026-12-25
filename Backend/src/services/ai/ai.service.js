@@ -16,6 +16,7 @@
  *     "disabled", "failed", and "completed" rather than guessing from null.
  */
 const logger = require('../../utils/logger');
+const chatClient = require('./chat.client');
 const { SYSTEM_PROMPT, buildAnalysisPrompt } = require('./prompts');
 const { aiSummarySchema } = require('./schemas');
 
@@ -33,18 +34,15 @@ const AI_STATUS = Object.freeze({
   FAILED: 'failed',
 });
 
-const isEnabled = () =>
-  Boolean(
-    process.env.AI_API_KEY ||
-    process.env.FOLLOWUP_LLM_API_KEY ||
-    process.env.NODE_ENV === 'development' ||
-    !process.env.NODE_ENV ||
-    process.env.ENABLE_MOCK_AI === 'true'
-  );
+// The sample summary contains made-up lab values, so it must be asked for
+// explicitly. It must never be stored on a record just because a key is missing.
+const isMockEnabled = () => process.env.ENABLE_MOCK_AI === 'true';
+
+const isEnabled = () => chatClient.isConfigured() || isMockEnabled();
 
 /**
- * Generates a structured Zod-compliant clinical summary for development testing
- * when no external AI_API_KEY is configured.
+ * Sample clinical summary for demos without an API key (ENABLE_MOCK_AI=true).
+ * The values are fixed examples, not read from the report.
  */
 const generateMockClinicalSummary = (text) => {
   const t = String(text || '');
@@ -98,98 +96,39 @@ const analyzeMedicalText = async (text) => {
   const truncated = raw.length > MAX_INPUT_CHARS;
   const safeText = raw.slice(0, MAX_INPUT_CHARS);
 
-  const hasApiKey = Boolean(process.env.AI_API_KEY || process.env.FOLLOWUP_LLM_API_KEY);
-  if (!hasApiKey) {
-    logger.info('AI Service: Skipped (AI_API_KEY not configured)');
-    const isDev = process.env.NODE_ENV === 'development' || !process.env.NODE_ENV || process.env.ENABLE_MOCK_AI === 'true';
-    if (isDev) {
-      const mockSummary = generateMockClinicalSummary(safeText);
-      return { status: AI_STATUS.COMPLETED, summary: mockSummary, truncated };
+  if (!chatClient.isConfigured()) {
+    if (isMockEnabled()) {
+      return { status: AI_STATUS.COMPLETED, summary: generateMockClinicalSummary(safeText), truncated };
     }
+    logger.info('AI Service: Skipped (AI_API_KEY not configured)');
     return { status: AI_STATUS.NONE, summary: null, truncated: false };
   }
 
-  const apiKey = process.env.AI_API_KEY || process.env.FOLLOWUP_LLM_API_KEY;
-  const baseUrl =
-    process.env.AI_BASE_URL ||
-    process.env.FOLLOWUP_LLM_BASE_URL ||
-    'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-  const model =
-    process.env.AI_MODEL ||
-    process.env.FOLLOWUP_LLM_MODEL ||
-    'gemini-2.5-flash';
-  const timeoutMs = Number(process.env.AI_TIMEOUT_MS || process.env.FOLLOWUP_LLM_TIMEOUT_MS || 30000);
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const startMs = Date.now();
 
   try {
-    const response = await fetch(baseUrl, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: buildAnalysisPrompt(safeText) },
-        ],
-      }),
+    const reply = await chatClient.completeJson({
+      system: SYSTEM_PROMPT,
+      user: buildAnalysisPrompt(safeText),
     });
-
-    if (!response.ok) {
-      const errText = await response.text().catch(() => '(unreadable)');
-      logger.error('AI API call failed', {
-        status: response.status,
-        error: errText.slice(0, 500),
-        durationMs: Date.now() - startMs,
-      });
-      return { status: AI_STATUS.FAILED, summary: null, truncated };
-    }
-
-    const data = await response.json();
-    const rawContent = data.choices?.[0]?.message?.content;
-    if (!rawContent) {
-      logger.warn('AI API returned empty response message');
-      return { status: AI_STATUS.FAILED, summary: null, truncated };
-    }
-
-    // Strip markdown code fences if model accidentally wrapped output
-    const cleanedContent = rawContent
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/```\s*$/i, '')
-      .trim();
-
-    const parsedJson = JSON.parse(cleanedContent);
-
-    // Validate strictly against Zod schema — rejects unknown/malformed fields
-    const validated = aiSummarySchema.parse(parsedJson);
+    const summary = aiSummarySchema.parse(reply);
 
     logger.info('AI analysis completed', {
       durationMs: Date.now() - startMs,
-      keyFindings: validated.keyFindings.length,
-      abnormalValues: validated.abnormalValues.length,
-      medications: validated.medications.length,
+      keyFindings: summary.keyFindings.length,
+      abnormalValues: summary.abnormalValues.length,
+      medications: summary.medications.length,
       truncated,
     });
 
-    return { status: AI_STATUS.COMPLETED, summary: validated, truncated };
+    return { status: AI_STATUS.COMPLETED, summary, truncated };
   } catch (err) {
-    const isAbort = err.name === 'AbortError';
     logger.error('AI analysis failed', {
-      reason: isAbort ? 'timeout' : err.name,
+      reason: err.name === 'TimeoutError' ? 'timeout' : err.name,
       error: err.message,
       durationMs: Date.now() - startMs,
     });
     return { status: AI_STATUS.FAILED, summary: null, truncated };
-  } finally {
-    clearTimeout(timer);
   }
 };
 

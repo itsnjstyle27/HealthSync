@@ -9,6 +9,7 @@ const hospitalRoutes = require('./hospital.routes');
 const insuranceRoutes = require('./insurance.routes');
 const advisoryRoutes = require('./advisory.routes');
 const aiRoutes = require('./ai.routes');
+const adminRoutes = require('./admin.routes');
 
 const router = Router();
 
@@ -28,6 +29,9 @@ router.use('/advisories', advisoryRoutes);
 
 // Mount AI RAG routes
 router.use('/ai', aiRoutes);
+
+// Mount admin routes (insurer approval)
+router.use('/admin', adminRoutes);
 
 // Development-only demo utilities (follow-up clock advance).
 // Gate 1 of 3: in production this module is never even required, so the

@@ -402,7 +402,7 @@ const listForPatient = async (patientId, { status, includeResolved = false } = {
   const followUps = await FollowUpObligation.find(query)
     .sort({ dueAt: 1 })
     .limit(300)
-    .populate('sourceHospital', 'name hospitalType city')
+    .populate('sourceHospital', 'name hospitalType address.city')
     .populate('sourceRecord', 'title type recordDate');
 
   const now = Date.now();
@@ -639,7 +639,7 @@ const listForProvider = async (hospitalId, { linkId, consentId }, ip, userAgent)
   })
     .sort({ dueAt: 1 })
     .limit(50)
-    .populate('sourceHospital', 'name city');
+    .populate('sourceHospital', 'name address.city');
 
   if (followUps.length) {
     auditService.logAuthEvent({
@@ -663,7 +663,7 @@ const listForProvider = async (hospitalId, { linkId, consentId }, ip, userAgent)
     followUps: followUps.map((f) => {
       const json = f.toProviderJSON();
       json.sourceHospital = f.sourceHospital
-        ? { name: f.sourceHospital.name, city: f.sourceHospital.city || null }
+        ? { name: f.sourceHospital.name, city: f.sourceHospital.city }
         : null;
       return json;
     }),

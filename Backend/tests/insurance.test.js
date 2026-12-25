@@ -244,4 +244,45 @@ describe('Insurance Module Integration Tests', () => {
     expect(updateRes.body.data.status).toBe('approved');
     expect(updateRes.body.data.approvedAmount).toBe(42000);
   });
+
+  test('Claim messages, partial approval and an upheld appeal keep the right names and status', async () => {
+    const consent = await InsuranceConsent.create({
+      patient: patientId,
+      insurance: insuranceId,
+      purpose: 'Underwriting',
+      status: 'approved',
+    });
+    const asInsurer = (req) => req.set('Authorization', `Bearer ${insuranceToken}`);
+    const asPatient = (req) => req.set('Authorization', `Bearer ${patientToken}`);
+
+    const issued = await asInsurer(request(app).post('/api/insurance/policy')).send({
+      patientId,
+      coverageAmount: 50000,
+      premium: 100,
+      durationMonths: 12,
+    });
+    const { policy } = issued.body.data;
+    expect(policy.consent).toBe(String(consent._id));
+    const [issue, expiry] = [new Date(policy.issueDate), new Date(policy.expiryDate)];
+    expect(expiry.getFullYear() - issue.getFullYear()).toBe(1);
+    expect(expiry.getMonth()).toBe(issue.getMonth());
+
+    const claim = await asPatient(request(app).post('/api/patients/claims')).send({
+      policyId: policy._id,
+      hospitalName: 'Manipal Hospital',
+      diagnosis: 'Gastritis',
+      claimAmount: 45000,
+    });
+    const patientUrl = `/api/patients/claims/${claim.body.data._id}`;
+    const insurerUrl = `/api/insurance/claims/${claim.body.data._id}`;
+
+    const message = await asPatient(request(app).post(`${patientUrl}/messages`)).send({ body: 'Any update?' });
+    expect(message.body.data.senderName).toBe('Ayush Singh');
+
+    await asInsurer(request(app).patch(`${insurerUrl}/status`)).send({ status: 'approved', approvedAmount: 20000 });
+    await asPatient(request(app).post(`${patientUrl}/appeal`)).send({ reason: 'The full amount should be covered.' });
+    const upheld = await asInsurer(request(app).patch(`${insurerUrl}/appeal`)).send({ status: 'upheld' });
+    expect(upheld.body.data.status).toBe('approved');
+    expect(upheld.body.data.approvedAmount).toBe(20000);
+  });
 });

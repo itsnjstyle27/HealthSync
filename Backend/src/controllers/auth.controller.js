@@ -207,11 +207,7 @@ const verifyEmail = asyncHandler(async (req, res) => {
  * POST /api/auth/resend-verification
  */
 const resendVerification = asyncHandler(async (req, res) => {
-  const { email } = req.body;
-  const ip = req.ip;
-  const userAgent = req.headers['user-agent'];
-
-  const result = await authService.resendVerification(email, ip, userAgent);
+  const result = await authService.resendVerification(req.body.email);
 
   const response = ApiResponse.ok(null, result.message);
   res.status(response.statusCode).json(response);

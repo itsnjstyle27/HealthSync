@@ -25,8 +25,6 @@
 
 const intentRouter = require('./intent.router');
 const ragService = require('./rag.service');
-const vectorService = require('./vector.service');
-const groundingValidator = require('./grounding.validator');
 const logger = require('../../utils/logger');
 
 /**

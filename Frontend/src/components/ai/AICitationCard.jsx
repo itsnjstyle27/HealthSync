@@ -1,4 +1,4 @@
-import { FileText, ArrowRight, Calendar } from "lucide-react";
+import { ArrowRight, Calendar } from "lucide-react";
 
 /**
  * Single Citation Card component.

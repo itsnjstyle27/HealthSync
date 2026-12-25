@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import {
   ShieldCheck,
   Search,
@@ -9,18 +9,20 @@ import {
   LogOut,
   AlertCircle,
   CheckCircle2,
-  XCircle,
   FileCode,
-  Building2,
   Layers,
-  ChevronRight,
   Send,
   Eye,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { insuranceApi } from "../lib/api.js";
+import { formatDate } from "../lib/format.js";
 import ClaimDetailDrawer from "../components/ClaimDetailDrawer.jsx";
 import { onSocketEvent } from "../lib/socket.js";
+
+function NoneOnFile() {
+  return <li className="text-slate-400">None on file.</li>;
+}
 
 export default function InsuranceDashboard() {
   // AuthContext exposes `accessToken` (not `token`) — alias it locally.
@@ -31,7 +33,6 @@ export default function InsuranceDashboard() {
 
   // State
   const [summary, setSummary] = useState(null);
-  const [loadingSummary, setLoadingSummary] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -55,7 +56,6 @@ export default function InsuranceDashboard() {
   const [patients, setPatients] = useState([]);
   const [loadingPatients, setLoadingPatients] = useState(false);
   const [selectedPatientRecords, setSelectedPatientRecords] = useState(null);
-  const [loadingRecords, setLoadingRecords] = useState(false);
 
   // Policy Issuance
   const [policies, setPolicies] = useState([]);
@@ -84,21 +84,16 @@ export default function InsuranceDashboard() {
   });
   const [updatingClaim, setUpdatingClaim] = useState(false);
 
-  // Fetch Dashboard Summary
-  const fetchSummary = async () => {
+  const fetchSummary = useCallback(async () => {
     try {
-      setLoadingSummary(true);
       const res = await insuranceApi.getDashboard(token);
       setSummary(res.data);
     } catch (err) {
       setError(err.message || "Failed to load dashboard summary.");
-    } finally {
-      setLoadingSummary(false);
     }
-  };
+  }, [token]);
 
-  // Fetch Patients List
-  const fetchPatients = async () => {
+  const fetchPatients = useCallback(async () => {
     try {
       setLoadingPatients(true);
       const res = await insuranceApi.listPatients(token);
@@ -108,10 +103,9 @@ export default function InsuranceDashboard() {
     } finally {
       setLoadingPatients(false);
     }
-  };
+  }, [token]);
 
-  // Fetch Policies List
-  const fetchPolicies = async () => {
+  const fetchPolicies = useCallback(async () => {
     try {
       setLoadingPolicies(true);
       const res = await insuranceApi.listPolicies(token);
@@ -121,10 +115,9 @@ export default function InsuranceDashboard() {
     } finally {
       setLoadingPolicies(false);
     }
-  };
+  }, [token]);
 
-  // Fetch Claims List
-  const fetchClaims = async () => {
+  const fetchClaims = useCallback(async () => {
     try {
       setLoadingClaims(true);
       const res = await insuranceApi.listClaims(token);
@@ -136,40 +129,38 @@ export default function InsuranceDashboard() {
     } finally {
       setLoadingClaims(false);
     }
-  };
-
-  useEffect(() => {
-    fetchSummary();
   }, [token]);
 
-  useEffect(() => {
+  const fetchActiveTab = useCallback(() => {
     if (activeTab === "patients") fetchPatients();
     if (activeTab === "policies") {
       fetchPatients();
       fetchPolicies();
     }
     if (activeTab === "claims") fetchClaims();
-  }, [activeTab]);
+  }, [activeTab, fetchPatients, fetchPolicies, fetchClaims]);
+
+  useEffect(() => {
+    fetchSummary();
+  }, [fetchSummary]);
+
+  useEffect(() => {
+    fetchActiveTab();
+  }, [fetchActiveTab]);
 
   // Live updates: refetch the dashboard summary and whichever tab is
   // currently open the instant a patient acts on a consent request or a
   // claim thread changes — no manual refresh, no polling.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     const refresh = () => {
       fetchSummary();
-      if (activeTab === "patients") fetchPatients();
-      if (activeTab === "policies") {
-        fetchPatients();
-        fetchPolicies();
-      }
-      if (activeTab === "claims") fetchClaims();
+      fetchActiveTab();
     };
 
     const events = ["consent:updated", "claim:new", "claim:updated", "claim:message"];
     const unsubscribers = events.map((event) => onSocketEvent(event, refresh));
     return () => unsubscribers.forEach((unsub) => unsub());
-  }, [activeTab, token]);
+  }, [fetchSummary, fetchActiveTab]);
 
   // Handle Search Patient by HealthSync ID
   const handleSearch = async (e) => {
@@ -228,14 +219,11 @@ export default function InsuranceDashboard() {
   // View Permission-Scoped Records
   const handleViewRecords = async (patientId) => {
     setError("");
-    setLoadingRecords(true);
     try {
       const res = await insuranceApi.getPatientRecords(patientId, token);
       setSelectedPatientRecords(res.data);
     } catch (err) {
       setError(err.message || "Could not retrieve records.");
-    } finally {
-      setLoadingRecords(false);
     }
   };
 
@@ -317,7 +305,7 @@ export default function InsuranceDashboard() {
               </h1>
               <p className="text-xs text-slate-500 flex items-center gap-1.5">
                 <span className="inline-block h-2 w-2 rounded-full bg-emerald-500"></span>
-                IRDAI Reg: {user?.registrationNumber || "IRDAI-HLT-2026"}
+                IRDAI Reg: {user?.registrationNumber || "not set"}
               </p>
             </div>
           </div>
@@ -688,10 +676,14 @@ export default function InsuranceDashboard() {
                       <div className="rounded-xl border border-slate-200 p-4">
                         <h4 className="font-bold text-slate-800 mb-2">Medical History Conditions</h4>
                         <ul className="space-y-1.5">
+                          {selectedPatientRecords.medicalHistory.length === 0 && <NoneOnFile />}
                           {selectedPatientRecords.medicalHistory.map((item, idx) => (
                             <li key={idx} className="flex justify-between border-b border-slate-100 pb-1">
                               <span className="font-semibold text-slate-700">{item.condition}</span>
-                              <span className="text-slate-500">{item.status} (Diagnosed {item.diagnosedYear})</span>
+                              <span className="text-slate-500">
+                                {item.status}
+                                {item.date && ` ${formatDate(item.date)}`}
+                              </span>
                             </li>
                           ))}
                         </ul>
@@ -702,10 +694,10 @@ export default function InsuranceDashboard() {
                       <div className="rounded-xl border border-slate-200 p-4">
                         <h4 className="font-bold text-slate-800 mb-2">Diagnosed Allergies</h4>
                         <ul className="space-y-1.5">
-                          {selectedPatientRecords.allergies.map((item, idx) => (
-                            <li key={idx} className="flex justify-between border-b border-slate-100 pb-1">
-                              <span className="font-semibold text-slate-700">{item.name}</span>
-                              <span className="text-red-600 font-medium">Severity: {item.severity}</span>
+                          {selectedPatientRecords.allergies.length === 0 && <NoneOnFile />}
+                          {selectedPatientRecords.allergies.map((item) => (
+                            <li key={item.name} className="border-b border-slate-100 pb-1 font-semibold text-slate-700">
+                              {item.name}
                             </li>
                           ))}
                         </ul>
@@ -716,6 +708,7 @@ export default function InsuranceDashboard() {
                       <div className="rounded-xl border border-slate-200 p-4">
                         <h4 className="font-bold text-slate-800 mb-2">Active Prescriptions</h4>
                         <ul className="space-y-1.5">
+                          {selectedPatientRecords.prescriptions.length === 0 && <NoneOnFile />}
                           {selectedPatientRecords.prescriptions.map((item, idx) => (
                             <li key={idx} className="flex justify-between border-b border-slate-100 pb-1">
                               <div>
@@ -731,15 +724,16 @@ export default function InsuranceDashboard() {
 
                     {selectedPatientRecords.reports && (
                       <div className="rounded-xl border border-slate-200 p-4">
-                        <h4 className="font-bold text-slate-800 mb-2">Verified Diagnostic Reports</h4>
+                        <h4 className="font-bold text-slate-800 mb-2">Diagnostic Reports</h4>
                         <ul className="space-y-1.5">
+                          {selectedPatientRecords.reports.length === 0 && <NoneOnFile />}
                           {selectedPatientRecords.reports.map((item, idx) => (
                             <li key={idx} className="flex justify-between border-b border-slate-100 pb-1">
                               <div>
                                 <p className="font-semibold text-slate-700">{item.title}</p>
-                                <p className="text-[11px] text-slate-400">{item.lab} &bull; {item.testDate}</p>
+                                <p className="text-[11px] text-slate-400">{item.lab} &bull; {formatDate(item.testDate)}</p>
                               </div>
-                              <span className="font-bold text-emerald-700">{item.result}</span>
+                              <span className="text-right text-slate-600">{item.result}</span>
                             </li>
                           ))}
                         </ul>

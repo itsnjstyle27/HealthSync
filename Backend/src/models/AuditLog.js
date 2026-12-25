@@ -34,6 +34,8 @@ const auditLogSchema = new mongoose.Schema(
         'PATIENT_LINK_REVOKED',
         'PATIENT_DISCHARGED',
         // Insurance & Claims (consent-based)
+        'INSURER_APPROVED',
+        'INSURER_DECLINED',
         'INSURANCE_ACCESS_REQUESTED',
         'INSURANCE_CONSENT_APPROVED',
         'INSURANCE_CONSENT_REJECTED',

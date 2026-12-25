@@ -186,9 +186,6 @@ const extractFromUpload = async (buffer) => {
   return readImage(buffer);
 };
 
-/** Back-compat wrapper for callers that only ever deal with PDFs. */
-const extractPdfText = async (buffer) => extractFromUpload(buffer);
-
 // ─── Batch / folder ingestion ────────────────────────────
 
 /**
@@ -310,7 +307,6 @@ const sanitizePastedText = (input) => {
 
 module.exports = {
   extractFromUpload,
-  extractPdfText,
   sanitizePastedText,
   readPdfTextLayer,
   readImage,

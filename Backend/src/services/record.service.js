@@ -33,8 +33,8 @@ const buildRecordFields = (body) => {
     condition: body.condition || null,
     doctorName: body.doctorName || null,
     recordDate: body.recordDate ? new Date(body.recordDate) : new Date(),
-    // rawText is only populated by the scan/OCR pipeline, never from user form input.
-    // When passed from a controller that ran OCR, it carries the extracted text.
+    // Full report text, when the client sends it. Feeds the AI summary and the
+    // record search; the dashboard forms do not send it.
     rawText: body.rawText || '',
     medicines: [],
     labResults: [],
@@ -93,7 +93,7 @@ const createRecord = async ({ patientId, hospitalId, createdByRole, body, ip, us
     aiSummary,
   });
 
-  // Step 3 Target: Process rawText into chunks and store vector embeddings
+  // Make the text searchable for the record assistant.
   if (fields.rawText) {
     try {
       await vectorService.processAndStoreRecordChunks({
@@ -135,7 +135,7 @@ const createRecord = async ({ patientId, hospitalId, createdByRole, body, ip, us
     alerts: alerts.length,
   });
 
-  if (record.hospital) await record.populate('hospital', 'name hospitalType city');
+  if (record.hospital) await record.populate('hospital', 'name hospitalType address.city');
 
   /**
    * Close the clinical loop.
@@ -215,7 +215,7 @@ const listPatientRecords = async (patientId, filters = {}) => {
   const records = await MedicalRecord.find(query)
     .sort({ recordDate: -1, createdAt: -1 })
     .limit(500)
-    .populate('hospital', 'name hospitalType city');
+    .populate('hospital', 'name hospitalType address.city');
 
   return { records: records.map((r) => r.toJSON()), total: records.length };
 };
@@ -231,7 +231,7 @@ const getTimeline = async (patientId, filters = {}) => {
     MedicalRecord.find(query)
       .sort({ recordDate: -1, createdAt: -1 })
       .limit(500)
-      .populate('hospital', 'name hospitalType city'),
+      .populate('hospital', 'name hospitalType address.city'),
     MedicalRecord.aggregate([
       { $match: { patient: new mongoose.Types.ObjectId(String(patientId)) } },
       { $group: { _id: '$type', count: { $sum: 1 } } },
@@ -261,14 +261,14 @@ const getTimeline = async (patientId, filters = {}) => {
 
   // Resolve hospital names for the filter dropdown
   const hospitals = await Hospital.find({ _id: { $in: hospitalFacet.map((h) => h._id) } }).select(
-    'name city'
+    'name address.city'
   );
 
   return {
     groups,
     total: records.length,
     counts,
-    hospitals: hospitals.map((h) => ({ id: h._id, name: h.name, city: h.city || null })),
+    hospitals: hospitals.map((h) => ({ id: h._id, name: h.name, city: h.city })),
   };
 };
 
@@ -420,7 +420,7 @@ const getMedicationCabinet = async (patientId) => {
     patient: patientId,
     type: 'prescription',
   })
-    .populate('hospital', 'name hospitalType city')
+    .populate('hospital', 'name hospitalType address.city')
     .sort({ recordDate: -1, createdAt: -1 });
 
   const activeMedications = [];

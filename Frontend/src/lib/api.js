@@ -5,7 +5,8 @@ const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 export const API_ORIGIN = BASE_URL.replace(/\/api\/?$/, "");
 
 /**
- * Thin fetch wrapper for the HealthSync API.
+ * Thin fetch wrapper for the HealthSync API. Use `request` below, which also
+ * renews an expired session.
  * - Attaches the access token (if present) as a Bearer token.
  * - Sends cookies (`credentials: "include"`) so the HttpOnly refresh-token
  *   cookie set by /auth/login and /auth/refresh is included automatically.
@@ -16,7 +17,7 @@ export const API_ORIGIN = BASE_URL.replace(/\/api\/?$/, "");
  * on success, or { success: false, message, errors: [{field, message}] }
  * on failure (see Backend/src/utils/ApiResponse.js and ApiError.js).
  */
-export async function request(path, { method = "GET", body, formData, token } = {}) {
+async function send(path, { method = "GET", body, formData, token } = {}) {
   // For multipart uploads (formData) the browser must set the Content-Type
   // (with boundary) itself, so we only set it for JSON bodies.
   const headers = {};
@@ -45,10 +46,57 @@ export async function request(path, { method = "GET", body, formData, token } = 
   if (!res.ok || payload?.success === false) {
     const firstFieldError = payload?.errors?.[0]?.message || payload?.errors?.[0];
     const message = firstFieldError || payload?.message || `Request failed with status ${res.status}`;
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = res.status;
+    throw error;
   }
 
   return payload;
+}
+
+// Access tokens last 15 minutes. When one expires while a page is open, the new
+// one is kept here rather than in React state, so open forms are not reloaded.
+let freshToken = null;
+let refreshing = null;
+let sessionHandlers = { onRefreshed: () => {}, onExpired: () => {} };
+
+export const setSessionHandlers = (handlers) => {
+  sessionHandlers = handlers;
+};
+
+/** The newest access token for this session, given the one from login. */
+export const currentToken = (token) => freshToken || token;
+
+// One refresh is shared by all requests waiting for it: the server treats a
+// second use of the same refresh cookie as theft and ends the session.
+function refreshSession() {
+  refreshing ??= send("/auth/refresh", { method: "POST" })
+    .then((payload) => {
+      freshToken = payload.data.accessToken;
+      sessionHandlers.onRefreshed();
+      return payload;
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+export async function request(path, options = {}) {
+  if (!options.token) return send(path, options);
+
+  try {
+    return await send(path, { ...options, token: currentToken(options.token) });
+  } catch (err) {
+    if (err.status !== 401) throw err;
+    try {
+      await refreshSession();
+    } catch (refreshError) {
+      if (refreshError.status === 401) sessionHandlers.onExpired();
+      throw err;
+    }
+    return send(path, { ...options, token: freshToken });
+  }
 }
 
 /** Build a query string from an object, skipping empty values. */
@@ -67,11 +115,17 @@ export const authApi = {
   registerHospital: (payload) => request("/auth/register/hospital", { method: "POST", body: payload }),
   registerInsurance: (payload) => request("/auth/register/insurance", { method: "POST", body: payload }),
   // `role` must be 'user' (patient) or 'hospital'.
-  login: (payload) => request("/auth/login", { method: "POST", body: payload }),
+  login: (payload) => {
+    freshToken = null;
+    return request("/auth/login", { method: "POST", body: payload });
+  },
   verifyEmail: (token) => request("/auth/verify-email", { method: "POST", body: { token } }),
   resendVerification: (email) => request("/auth/resend-verification", { method: "POST", body: { email } }),
-  refresh: () => request("/auth/refresh", { method: "POST" }),
-  logout: (token) => request("/auth/logout", { method: "POST", token }),
+  refresh: refreshSession,
+  logout: (token) =>
+    request("/auth/logout", { method: "POST", token }).finally(() => {
+      freshToken = null;
+    }),
   me: (token) => request("/auth/me", { token }),
 };
 
@@ -293,6 +347,15 @@ export const advisoryApi = {
     request(`/advisories/${advisoryId}`, { method: "PATCH", body: payload, token }),
   remove: (advisoryId, token) =>
     request(`/advisories/${advisoryId}`, { method: "DELETE", token }),
+};
+
+/** Admin-only insurer approval (Backend/src/routes/admin.routes.js). */
+export const adminApi = {
+  listPendingInsurers: (token) => request("/admin/insurers/pending", { token }),
+  approveInsurer: (insurerId, token) =>
+    request(`/admin/insurers/${insurerId}/approve`, { method: "PATCH", token }),
+  declineInsurer: (insurerId, token) =>
+    request(`/admin/insurers/${insurerId}`, { method: "DELETE", token }),
 };
 
 /**

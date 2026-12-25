@@ -44,6 +44,11 @@ const MESSAGES = Object.freeze({
   REGISTRATION_NUMBER_ALREADY_EXISTS: 'A hospital with this registration number already exists.',
   HOSPITAL_REGISTER_SUCCESS: 'Hospital registration successful. Please verify your email.',
   HOSPITAL_NOT_FOUND: 'Hospital not found.',
+
+  // ─── Insurance ───────────────────────────────────
+  INSURER_REGISTER_SUCCESS: 'Application received. An administrator must approve your company before you can log in.',
+  INSURER_AWAITING_APPROVAL: 'Your company is waiting for approval by an administrator. You can log in once it is approved.',
+  INSURER_NOT_PENDING: 'This insurer is not waiting for approval.',
 });
 
 module.exports = MESSAGES;

@@ -2,6 +2,7 @@ const winston = require('winston');
 const morgan = require('morgan');
 
 const isDev = () => process.env.NODE_ENV === 'development';
+const isTest = process.env.NODE_ENV === 'test';
 
 const customLevels = {
   levels: {
@@ -56,15 +57,18 @@ const transports = [
 ];
 
 // Add file logging in non-development/non-test environments
-if (!isDev() && process.env.NODE_ENV !== 'test') {
+if (!isDev() && !isTest) {
   transports.push(
     new winston.transports.File({ filename: 'logs/error.log', level: 'error', format: prodFormat }),
     new winston.transports.File({ filename: 'logs/combined.log', format: prodFormat })
   );
 }
 
+// 'http' keeps the access log in production; tests skip it to stay readable.
+const productionLevel = isTest ? 'info' : 'http';
+
 const logger = winston.createLogger({
-  level: isDev() ? 'debug' : 'info',
+  level: isDev() ? 'debug' : productionLevel,
   levels: customLevels.levels,
   transports,
 });

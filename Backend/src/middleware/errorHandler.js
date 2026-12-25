@@ -1,17 +1,11 @@
 const ApiError = require('../utils/ApiError');
+const logger = require('../utils/logger');
 
 // eslint-disable-next-line no-unused-vars
 const errorHandler = (err, req, res, next) => {
   let error = { ...err };
   error.message = err.message;
   error.stack = err.stack;
-
-  // Log error in development or test
-  if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test') {
-    console.error('─── ERROR ───────────────────────────────────────');
-    console.error(err);
-    console.error('─────────────────────────────────────────────────');
-  }
 
   // ─── Mongoose: Bad ObjectId ──────────────────────
   if (err.name === 'CastError') {
@@ -40,9 +34,22 @@ const errorHandler = (err, req, res, next) => {
     error = ApiError.unauthorized('Token has expired. Please log in again.');
   }
 
+  // ─── Multer: Upload Limits ───────────────────────
+  if (err.name === 'MulterError') {
+    error = ApiError.badRequest(`Upload failed: ${err.message}.`);
+  }
+
   // ─── Default Response ────────────────────────────
   const statusCode = error.statusCode || 500;
-  const message = error.message || 'Internal server error';
+  let message = error.message || 'Internal server error';
+
+  if (statusCode >= 500) {
+    logger.error(err.message, { reqId: req.id, stack: err.stack });
+    // Unexpected errors can carry internal details (paths, queries, hosts).
+    if (process.env.NODE_ENV === 'production' && !err.isOperational) {
+      message = 'Internal server error';
+    }
+  }
 
   res.status(statusCode).json({
     success: false,

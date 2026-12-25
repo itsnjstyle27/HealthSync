@@ -9,6 +9,12 @@ const {
   issuePolicyValidator,
   updateClaimValidator,
 } = require('../validators/insurance.validator');
+const {
+  sendMessageValidator,
+  getMessagesValidator,
+  requestDocumentsValidator,
+  resolveAppealValidator,
+} = require('../validators/claimInteraction.validator');
 
 const router = Router();
 
@@ -40,13 +46,6 @@ router.get('/claims', insuranceController.listClaims);
 router.patch('/claims/:claimId/status', updateClaimValidator, validate, insuranceController.updateClaimStatus);
 
 // ─── Claim Interaction: insurer ↔ patient ──────────────
-const {
-  sendMessageValidator,
-  getMessagesValidator,
-  requestDocumentsValidator,
-  resolveAppealValidator,
-} = require('../validators/claimInteraction.validator');
-
 // Unread message counts across all claims (for badges)
 router.get('/claims/unread', insuranceController.getClaimUnreadCounts);
 

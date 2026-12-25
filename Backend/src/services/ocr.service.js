@@ -151,13 +151,13 @@ const recognize = async (buffer, { label = 'image' } = {}) => {
   if (idleTimer) clearTimeout(idleTimer);
 
   const started = Date.now();
+  let timer;
   try {
     const w = await getWorker();
 
     // A pathological image must not pin a worker forever. Tesseract has no
     // native cancel, so on timeout we destroy the worker rather than leave a
     // wedged one in the pool for the next request to inherit.
-    let timer;
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(async () => {
         try {
@@ -171,7 +171,6 @@ const recognize = async (buffer, { label = 'image' } = {}) => {
     });
 
     const { data } = await Promise.race([w.recognize(buffer), timeout]);
-    clearTimeout(timer);
 
     const text = String(data.text || '').trim();
     const confidence = Number(data.confidence || 0);
@@ -181,6 +180,9 @@ const recognize = async (buffer, { label = 'image' } = {}) => {
 
     return { text, confidence, ms };
   } finally {
+    // Also after a failed read: a leftover timer would destroy the shared
+    // worker later, in the middle of someone else's scan.
+    clearTimeout(timer);
     releaseSlot();
     scheduleIdleTeardown();
   }

@@ -124,16 +124,6 @@ adminSchema.methods.incrementLoginAttempts = async function () {
 };
 
 /**
- * Reset login attempts after successful login.
- */
-adminSchema.methods.resetLoginAttempts = async function () {
-  return this.updateOne({
-    $set: { loginAttempts: 0 },
-    $unset: { lockUntil: 1 },
-  });
-};
-
-/**
  * Remove sensitive fields when converting to JSON.
  */
 adminSchema.methods.toJSON = function () {

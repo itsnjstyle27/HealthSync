@@ -20,21 +20,20 @@ const sanitizeValue = (value) => {
 };
 
 const sanitizeInPlace = (req, res, next) => {
-  if (req.body) sanitizeValue(req.body);
-  if (req.params) sanitizeValue(req.params);
+  sanitizeValue(req.body);
   next();
 };
 
+/** Security headers. xss() cleans the query and headers; bodies are not parsed yet. */
 const applySecurity = (app) => {
   app.use(helmet());
-
-  app.use(sanitizeInPlace);
-
-  app.use(hpp());
   app.use(xss());
-
-  // Explicitly disable X-Powered-By header
-  app.disable('x-powered-by');
 };
 
-module.exports = applySecurity;
+/** Must be registered after the body parsers: drops $operators and dotted keys. */
+const applyBodySanitizers = (app) => {
+  app.use(sanitizeInPlace);
+  app.use(hpp());
+};
+
+module.exports = { applySecurity, applyBodySanitizers };

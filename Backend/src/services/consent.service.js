@@ -58,7 +58,7 @@ const listPatientConsents = async (patientId) => {
   const consents = await ConsentGrant.find({ patient: patientId })
     .sort({ createdAt: -1 })
     .limit(100)
-    .populate('hospital', 'name hospitalType city');
+    .populate('hospital', 'name hospitalType address.city');
 
   return { consents: consents.map((c) => c.toJSON()) };
 };
@@ -215,7 +215,7 @@ const getConsentRecords = async (hospitalId, consentId, { type } = {}, ip, userA
   const records = await MedicalRecord.find(query)
     .sort({ recordDate: -1, createdAt: -1 })
     .limit(500)
-    .populate('hospital', 'name hospitalType city');
+    .populate('hospital', 'name hospitalType address.city');
 
   consent.accessCount += 1;
   consent.lastAccessedAt = new Date();

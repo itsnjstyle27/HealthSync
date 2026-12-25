@@ -1,5 +1,5 @@
 import { io } from "socket.io-client";
-import { API_ORIGIN } from "./api.js";
+import { API_ORIGIN, currentToken } from "./api.js";
 
 /**
  * Single shared Socket.IO connection for the whole app.
@@ -8,25 +8,23 @@ import { API_ORIGIN } from "./api.js";
  */
 let socket = null;
 
+// Kept separately from the socket: a page can subscribe before the connection
+// exists, because child effects run before the AuthContext effect.
+const listeners = new Set();
+
 export function connectSocket(accessToken) {
-  if (!accessToken) return null;
-
-  // Already connected with the same token — reuse it.
-  if (socket && socket.connected && socket.auth?.token === accessToken) {
-    return socket;
-  }
-
-  if (socket) {
-    socket.disconnect();
-  }
-
+  socket?.disconnect();
   socket = io(API_ORIGIN, {
-    auth: { token: accessToken },
+    auth: (send) => send({ token: currentToken(accessToken) }),
     withCredentials: true,
     transports: ["websocket", "polling"],
   });
+  listeners.forEach(([event, handler]) => socket.on(event, handler));
+}
 
-  return socket;
+/** The server refuses expired tokens, so try again once a new one arrives. */
+export function reconnectSocket() {
+  if (socket && !socket.connected) socket.connect();
 }
 
 export function disconnectSocket() {
@@ -34,10 +32,6 @@ export function disconnectSocket() {
     socket.disconnect();
     socket = null;
   }
-}
-
-export function getSocket() {
-  return socket;
 }
 
 /**
@@ -48,9 +42,11 @@ export function getSocket() {
  * useEffect cleanup.
  */
 export function onSocketEvent(event, handler) {
-  if (!socket) return () => {};
-  socket.on(event, handler);
+  const listener = [event, handler];
+  listeners.add(listener);
+  socket?.on(event, handler);
   return () => {
+    listeners.delete(listener);
     socket?.off(event, handler);
   };
 }

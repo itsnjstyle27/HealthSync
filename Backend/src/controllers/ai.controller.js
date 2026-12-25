@@ -8,12 +8,12 @@ const ApiResponse = require('../utils/ApiResponse');
  */
 const askAI = asyncHandler(async (req, res) => {
   const { query, consentId, patientId: queryPatientId } = req.body;
-  const userId = req.user.id || req.user._id;
+  const { id: userId } = req.user;
   const userRole = req.user.role || 'patient';
 
   const result = await aiOrchestrator.processAIQuery({
     query,
-    authenticatedUserId: userId.toString(),
+    authenticatedUserId: userId,
     userRole,
     consentId,
     requestedPatientId: queryPatientId,

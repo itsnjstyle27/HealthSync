@@ -54,17 +54,6 @@ const notifyCounterparty = (claim, actorRole, title, detail, event = 'claim:upda
     .catch((err) => logger.error(`Claim notification email failed: ${err.message}`));
 };
 
-const audit = (userId, action, role, metadata) => {
-  auditService.logAuthEvent({
-    userId,
-    action,
-    ip: '127.0.0.1',
-    userAgent: role === 'patient' ? 'PatientPortal' : 'InsurancePortal',
-    success: true,
-    metadata,
-  });
-};
-
 /**
  * Fetch a single claim, scoped to the requester's own side.
  * Used by the frontend to re-pull a claim after a real-time
@@ -94,13 +83,12 @@ const getMessages = async (role, userId, claimId) => {
 /**
  * Send a message on the claim thread (patient or insurance).
  */
-const sendMessage = async (role, userId, claimId, { body, attachments }) => {
+const sendMessage = async (role, userId, claimId, { body, attachments }, ip, userAgent) => {
   const claim = await getAuthorizedClaim(role, userId, claimId);
 
+  const { fullName } = claim.patient;
   const senderName =
-    role === 'patient'
-      ? claim.patient?.fullName || 'Patient'
-      : claim.insurance?.companyName || 'Insurance Organization';
+    role === 'patient' ? `${fullName.firstName} ${fullName.lastName}` : claim.insurance.companyName;
 
   const message = await ClaimMessage.create({
     claim: claim._id,
@@ -113,7 +101,13 @@ const sendMessage = async (role, userId, claimId, { body, attachments }) => {
     readByInsurance: role === 'insurance',
   });
 
-  audit(userId, 'CLAIM_MESSAGE_SENT', role, { claimId: claim._id, messageId: message._id });
+  auditService.logAuthEvent({
+    userId,
+    action: 'CLAIM_MESSAGE_SENT',
+    ip,
+    userAgent,
+    metadata: { claimId: claim._id, messageId: message._id },
+  });
   notifyCounterparty(
     claim,
     role,
@@ -151,7 +145,7 @@ const getUnreadCounts = async (role, userId) => {
  * Insurer raises structured document requests on a claim.
  * items: [{ itemName, note }]
  */
-const requestDocuments = async (insuranceId, claimId, items) => {
+const requestDocuments = async (insuranceId, claimId, items, ip, userAgent) => {
   const claim = await getAuthorizedClaim('insurance', insuranceId, claimId);
 
   if (['approved', 'rejected'].includes(claim.status)) {
@@ -172,9 +166,12 @@ const requestDocuments = async (insuranceId, claimId, items) => {
 
   await claim.save();
 
-  audit(insuranceId, 'CLAIM_DOCUMENTS_REQUESTED', 'insurance', {
-    claimId: claim._id,
-    items: items.map((i) => i.itemName),
+  auditService.logAuthEvent({
+    userId: insuranceId,
+    action: 'CLAIM_DOCUMENTS_REQUESTED',
+    ip,
+    userAgent,
+    metadata: { claimId: claim._id, items: items.map((i) => i.itemName) },
   });
   notifyCounterparty(
     claim,
@@ -191,7 +188,14 @@ const requestDocuments = async (insuranceId, claimId, items) => {
  * When no pending requests remain, the claim automatically
  * returns to 'in_review'.
  */
-const fulfillDocumentRequest = async (patientId, claimId, requestId, { name, fileUrl }) => {
+const fulfillDocumentRequest = async (
+  patientId,
+  claimId,
+  requestId,
+  { name, fileUrl },
+  ip,
+  userAgent
+) => {
   const claim = await getAuthorizedClaim('patient', patientId, claimId);
 
   const docRequest = claim.documentRequests.id(requestId);
@@ -222,10 +226,12 @@ const fulfillDocumentRequest = async (patientId, claimId, requestId, { name, fil
 
   await claim.save();
 
-  audit(patientId, 'CLAIM_DOCUMENT_FULFILLED', 'patient', {
-    claimId: claim._id,
-    requestId,
-    itemName: docRequest.itemName,
+  auditService.logAuthEvent({
+    userId: patientId,
+    action: 'CLAIM_DOCUMENT_FULFILLED',
+    ip,
+    userAgent,
+    metadata: { claimId: claim._id, requestId, itemName: docRequest.itemName },
   });
   notifyCounterparty(
     claim,
@@ -243,7 +249,7 @@ const fulfillDocumentRequest = async (patientId, claimId, requestId, { name, fil
  * Patient files a formal appeal against a rejected or
  * partially-approved claim.
  */
-const fileAppeal = async (patientId, claimId, reason) => {
+const fileAppeal = async (patientId, claimId, reason, ip, userAgent) => {
   const claim = await getAuthorizedClaim('patient', patientId, claimId);
 
   const partiallyApproved =
@@ -273,7 +279,13 @@ const fileAppeal = async (patientId, claimId, reason) => {
 
   await claim.save();
 
-  audit(patientId, 'CLAIM_APPEAL_FILED', 'patient', { claimId: claim._id });
+  auditService.logAuthEvent({
+    userId: patientId,
+    action: 'CLAIM_APPEAL_FILED',
+    ip,
+    userAgent,
+    metadata: { claimId: claim._id },
+  });
   notifyCounterparty(
     claim,
     'patient',
@@ -289,7 +301,13 @@ const fileAppeal = async (patientId, claimId, reason) => {
  * status: 'under_review' | 'upheld' (original decision stands)
  *         | 'overturned' (claim approved, approvedAmount required)
  */
-const resolveAppeal = async (insuranceId, claimId, { status, resolutionNote, approvedAmount }) => {
+const resolveAppeal = async (
+  insuranceId,
+  claimId,
+  { status, resolutionNote, approvedAmount },
+  ip,
+  userAgent
+) => {
   const claim = await getAuthorizedClaim('insurance', insuranceId, claimId);
 
   if (!claim.appeal?.filed || ['upheld', 'overturned'].includes(claim.appeal.status)) {
@@ -317,8 +335,9 @@ const resolveAppeal = async (insuranceId, claimId, { status, resolutionNote, app
       claim.approvedAmount = approvedAmount;
       claim.rejectionReason = null;
     } else {
-      // upheld — restore the original final state
-      claim.status = 'rejected';
+      // Upheld: restore the decision that was appealed.
+      const decisions = claim.statusHistory.filter((h) => ['approved', 'rejected'].includes(h.status));
+      claim.status = decisions.at(-1)?.status || 'rejected';
     }
 
     claim.statusHistory.push({
@@ -331,7 +350,13 @@ const resolveAppeal = async (insuranceId, claimId, { status, resolutionNote, app
 
   await claim.save();
 
-  audit(insuranceId, 'CLAIM_APPEAL_UPDATED', 'insurance', { claimId: claim._id, appealStatus: status });
+  auditService.logAuthEvent({
+    userId: insuranceId,
+    action: 'CLAIM_APPEAL_UPDATED',
+    ip,
+    userAgent,
+    metadata: { claimId: claim._id, appealStatus: status },
+  });
   notifyCounterparty(
     claim,
     'insurance',

@@ -67,6 +67,7 @@ HealthSync solves the problem of fragmented healthcare records by aggregating pa
 * **Instant Revocation & Audit Logs:** Patients can revoke provider access at any time. Immutable audit logs (`AuditLog.js`) record every access event, timestamp, and provider identity.
 
 ### 🛡️ 6. Insurance & Claims Interoperability
+* **Insurer Approval:** A new insurer cannot log in until an admin approves it at `/admin/login`. Create the first admin with `npm run seed:admin` in `Backend`.
 * **Policy Management:** Patients link health insurance policies directly to their vault.
 * **Consent-Backed Claims:** File claims with attached medical proof and diagnostic records.
 * **Claim Lifecycle Tracking:** Real-time status tracking (`Submitted` $\rightarrow$ `Under Review` $\rightarrow$ `Info Requested` $\rightarrow$ `Approved` / `Rejected`).

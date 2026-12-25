@@ -28,11 +28,7 @@ const resolvePatient = async (query) => {
   const q = String(query || '').trim();
 
   if (PATIENT_ID_RE.test(q)) {
-    const prefix = q.slice(3).toLowerCase();
-    // patientId is a virtual (first 8 hex chars of _id) — match on _id prefix.
-    return User.findOne({
-      $expr: { $eq: [{ $substrCP: [{ $toString: '$_id' }, 0, 8] }, prefix] },
-    });
+    return User.findByHealthSyncId(q);
   }
 
   if (q.includes('@')) {
